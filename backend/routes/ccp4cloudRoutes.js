@@ -13,13 +13,13 @@ module.exports = function buildRouter(coreApi) {
   // read for a GET and write for anything else. No role list of your own.
   const overview = coreApi.requirePage('overview');
 
-  // GET /api/example/things - needs read on the Overview page
+  // GET /api/ccp4cloud/things - needs read on the Overview page
   router.get('/things', coreApi.authenticateToken, overview, async (req, res) => {
     let conn;
     try {
       conn = await coreApi.pool.getConnection();
       const rows = await conn.query(
-        'SELECT id, name, owner_id, created_at FROM example_things WHERE owner_id = ? ORDER BY created_at DESC',
+        'SELECT id, name, owner_id, created_at FROM ccp4cloud_things WHERE owner_id = ? ORDER BY created_at DESC',
         [req.user.id]
       );
       res.json(rows);
@@ -30,7 +30,7 @@ module.exports = function buildRouter(coreApi) {
     }
   });
 
-  // POST /api/example/things - needs write on the Overview page.
+  // POST /api/ccp4cloud/things - needs write on the Overview page.
   // Adding is a restricted action, so that page is NOT "openByDefault" in
   // module.manifest.json: by default the module's users may only look, and may
   // add once granted write. "openByDefault": true would let every one of them
@@ -45,7 +45,7 @@ module.exports = function buildRouter(coreApi) {
     try {
       conn = await coreApi.pool.getConnection();
       const result = await conn.query(
-        'INSERT INTO example_things (name, owner_id) VALUES (?, ?)',
+        'INSERT INTO ccp4cloud_things (name, owner_id) VALUES (?, ?)',
         [name, req.user.id]
       );
       // coreApi.pool is created with bigIntAsNumber/insertIdAsNumber (matching

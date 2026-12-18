@@ -21,10 +21,10 @@ import manifest from '../module.manifest.json';
 //     viewers): no page padding, and Focus mode is on for the page.
 //   focus: true   - a normal page that benefits from the whole screen (Focus
 //     mode: the F key, Esc to leave).
-// This example module is a plain page, so it sets neither viewer nor focus.
+// This module is a plain page, so it sets neither viewer nor focus.
 // To use core's theme from JavaScript (canvas, charts) read coreApi.theme.color,
 // in styles use var(--brand) etc. See README, Theme and layout.
-const ICON = 'Ex';
+const ICON = 'CC';
 
 export function register(coreApi) {
   coreApi.registerDashboardTab(manifest.id, {

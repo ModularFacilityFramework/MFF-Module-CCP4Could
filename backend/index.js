@@ -4,7 +4,7 @@
 const express = require('express');
 const manifest = require('../module.manifest.json');
 const { createPool } = require('./config/database');
-const buildExampleRouter = require('./routes/exampleRoutes');
+const buildCcp4cloudRouter = require('./routes/ccp4cloudRoutes');
 const buildDailyReport = require('./dailyReport');
 
 module.exports = function register(coreApi) {
@@ -12,7 +12,7 @@ module.exports = function register(coreApi) {
   // holds for this module (see ./config/database.js).
   const moduleApi = { ...coreApi, pool: createPool(coreApi.getModuleConfig()) };
   const router = express.Router();
-  router.use(buildExampleRouter(moduleApi));
+  router.use(buildCcp4cloudRouter(moduleApi));
   // 'other' is the report's area: 'computing', 'prediction', 'data', 'people'
   // or anything else for "Other".
   coreApi.registerDailyReport(buildDailyReport(moduleApi), { area: 'other' });

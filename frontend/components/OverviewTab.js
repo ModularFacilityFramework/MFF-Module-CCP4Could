@@ -33,7 +33,7 @@ function OverviewTab({ coreApi }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api.get('/example/things')
+    api.get('/ccp4cloud/things')
       .then(res => setThings(res.data))
       .catch(err => setError(err.message))
       .finally(() => setLoading(false));

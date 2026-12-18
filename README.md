@@ -39,7 +39,7 @@ A module has no `.env` of its own and never reads one. Core holds its settings a
 
 ## Store user ids, never usernames
 
-Administrators can rename users (core v0.1.327), so store the user's id, as `example_things.owner_id` does, and look the name up when you show it. `coreApi.onUsernameChange(({ userId, from, to, dryRun }) => ...)` is only for the exception, a module that cannot avoid keeping a name (for example in a folder name):
+Administrators can rename users (core v0.1.327), so store the user's id, as `ccp4cloud_things.owner_id` does, and look the name up when you show it. `coreApi.onUsernameChange(({ userId, from, to, dryRun }) => ...)` is only for the exception, a module that cannot avoid keeping a name (for example in a folder name):
 
 - with `dryRun`, change nothing, and return `{ refuse: 'why' }` to block the rename;
 - otherwise follow the new name; throwing undoes the rename.
@@ -55,7 +55,7 @@ The user's rule: there is **one** access mechanism, core's Access page. A module
 - **The whole module needs no code.** Core hides it from everyone not granted and refuses its API before your router runs. A newly installed module is closed until an administrator grants it. Do not build a "no access" page for this.
 - **Pages and levels (core v0.1.328).** `module.manifest.json` has `"accessLevels": true` and one entry per page in `"pages"`, so an administrator can give each page read or write. What a page gives the module's users before anyone changes it: read; write if its entry says `"openByDefault": true` (use that only for a page where everyone may change things); nothing if it says `"admin": true` (setup and administration pages). Developers and administrators always have write. **A restricted action belongs on a page that is not `openByDefault`**, or every user of the module can do it: when you replace an old `checkRole` with page access, check this. The template's `overview` page is not `openByDefault`, because adding is meant to be granted. A tab's key is its page key (lowercase, digits and `_`).
 - **Web:** `const { loading, pages, canWrite } = coreApi.useModuleAccess('<id>')`. Show only the tabs in `pages`, and hide or disable every edit control when `canWrite(pageKey)` is false. For a whole separate tab or page, pass `pageKey` to its registration.
-- **Backend:** guard every route with `coreApi.requirePage(pageKey)`, after `coreApi.authenticateToken`, as `backend/routes/exampleRoutes.js` does. Core then wants read for a `GET` and write for anything else, and someone who may only look (write nowhere) gets `403` on every change. A `POST`/`PUT` that only looks goes in the manifest's `"readRoutes": [{ "method": "POST", "path": "/search" }]` (paths relative to your mount); a `GET` that changes something uses `requirePage(key, { level: 'write' })`, its only option. To ask inside a handler, use `coreApi.hasPage(req.user, 'overview')`, with `{ level: 'write' }` to ask for write. `coreApi.pageLevels === true` when core has levels. See `docs/MFF-Core_module-access.md`.
+- **Backend:** guard every route with `coreApi.requirePage(pageKey)`, after `coreApi.authenticateToken`, as `backend/routes/ccp4cloudRoutes.js` does. Core then wants read for a `GET` and write for anything else, and someone who may only look (write nowhere) gets `403` on every change. A `POST`/`PUT` that only looks goes in the manifest's `"readRoutes": [{ "method": "POST", "path": "/search" }]` (paths relative to your mount); a `GET` that changes something uses `requirePage(key, { level: 'write' })`, its only option. To ask inside a handler, use `coreApi.hasPage(req.user, 'overview')`, with `{ level: 'write' }` to ask for write. `coreApi.pageLevels === true` when core has levels. See `docs/MFF-Core_module-access.md`.
 - **Do not call `coreApi.registerAccessRestriction`** (deprecated, core v0.1.323).
 - **Finer rules than read and write** (for example, who may approve) are not page access: check them on the server route. A `checkRole` that guards a page's data must include both `'developer'` and `'administrator'`. Never offer a button or form the server will refuse; hiding a control is not security.
 
@@ -63,7 +63,7 @@ A write-access check is written like this. The template's screen has no edit con
 
 ```js
 // Web, in a component: show an edit control only with write access.
-const { canWrite } = coreApi.useModuleAccess('example');
+const { canWrite } = coreApi.useModuleAccess('ccp4cloud');
 const mayWrite = canWrite('overview');
 // ...
 {mayWrite && <button onClick={save}>Save</button>}
