@@ -1,78 +1,49 @@
-// This module's top-level content - the component actually passed to
-// registerDashboardTab/registerMenuPage in frontend/index.js. Renders inside
-// core's own Dashboard content wrapper (registerDashboardTab case) or inside
-// the persistent shell (registerMenuPage case) - either way core already
-// applies the outer page padding/background, so this component starts
-// directly with its own sub-tab bar, no full-page wrapper of its own and no
-// page heading (the tab already names the page). Colours are core's CSS
-// variables only, never hex, so dark mode comes for free - see
-// docs/MFF-Core_module-ui-guide.md, "Theme and layout" and "Colours".
-//
-// Add a new tab here for every real page/section this module grows -
-// OverviewTab is this template's one example tab. A tab's key is also its page
-// key in module.manifest.json "pages" (lowercase, digits and _ only).
-//
-// Access is decided on core's Access page and nowhere else: this file only asks
-// core which pages this user has. Never add a role list, setting or table of
-// your own for it - see README, "Access" (also how to check write access).
+// The module's page: a thin row with the sub-tabs (CCP4 Cloud, and Setup for
+// administrators), then the tab. Which sub-tab is open is page state.
 import React from 'react';
 import manifest from '../../module.manifest.json';
-import OverviewTab from './OverviewTab';
+import CloudView from './CloudView';
+import SetupTab from './SetupTab';
+import helpComponents from './help';
 
-const TABS = [
-  { key: 'overview', label: 'Overview', component: OverviewTab }
-];
+const TABS = ['cloud', 'setup'];
 
-// Every tab key a user could have saved as their selected tab. Passed to
-// usePageState as its `validate` list, so a saved value that is no longer a
-// real tab (a tab removed from this module later) silently becomes the
-// default instead of an error.
-const TAB_KEYS = TABS.map(t => t.key);
+export default function Dashboard({ coreApi }) {
+  const { usePageState } = coreApi;
+  const { HelpIcon, module } = helpComponents(coreApi);
+  const access = coreApi.useModuleAccess(manifest.id);
+  const [tab, setTab] = usePageState(`${manifest.id}.main.tab`, 'cloud', TABS);
 
-function Dashboard({ coreApi }) {
-  const { usePageState, useModuleAccess } = coreApi;
-  // pages: the declared pages this user has (null = none declared).
-  const { loading, pages } = useModuleAccess(manifest.id);
-  const { HelpIcon } = coreApi.ui;
-
-  // The selected tab is remembered per user (survives leaving the page, a
-  // reload and a logout) - see "usePageState" in docs/MFF-Core_module-core-api.md.
-  // Key shape: <moduleId>.<page>.<what>.
-  const [activeTab, setActiveTab] = usePageState(`${manifest.id}.dashboard.tab`, 'overview', TAB_KEYS);
-
-  if (loading) return <div className="mff-loading">Loading...</div>;
-  const tabs = TABS.filter(t => !pages || pages.includes(t.key));
-  // A saved tab this user no longer has falls back to their first one.
-  const currentTab = tabs.find(t => t.key === activeTab) || tabs[0];
-  if (!currentTab) return <div className="mff-empty">No page of this module is open to you.</div>;
-  const ActiveComponent = currentTab.component;
+  if (access.loading) return <div className="mff-loading">Loading...</div>;
+  const pages = access.pages;
+  const canRun = pages === null || pages.includes('run');
+  const canSetup = pages === null || pages.includes('setup');
+  const write = (key) => !!access.canWrite(key);
+  // A saved tab this person no longer has falls back to the first they have.
+  const current = tab === 'setup' && canSetup ? 'setup' : canRun ? 'cloud' : canSetup ? 'setup' : null;
+  if (!current) return <div className="mff-empty">No page of this module is open to you.</div>;
 
   return (
-    <div>
-      {/* Core's shared sub-tab bar (ui-guide, "Shared styles"): the active tab
-          is marked with aria-selected, not a class. */}
+    <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       <div className="mff-tabs mff-subtabs" role="tablist">
-        {tabs.map(tab => (
-          <button
-            key={tab.key}
-            type="button"
-            role="tab"
-            aria-selected={tab.key === currentTab.key}
-            className="mff-tab"
-            onClick={() => setActiveTab(tab.key)}
-          >
-            {tab.label}
+        {canRun && (
+          <button type="button" role="tab" className="mff-tab" aria-selected={current === 'cloud'} onClick={() => setTab('cloud')}>
+            CCP4 Cloud
           </button>
-        ))}
-        {/* The "?" sits at the right end of the bar: the page has no title.
-            Help for the inner tab shown: docs/help/<module id>/<tab key>.md.
-            Draws nothing until that page exists. */}
-        <span className="mff-spacer" />
-        <HelpIcon module={manifest.id} page={currentTab.key} label={currentTab.label} />
+        )}
+        {canSetup && (
+          <button type="button" role="tab" className="mff-tab" aria-selected={current === 'setup'} onClick={() => setTab('setup')}>
+            Setup
+          </button>
+        )}
+        <span style={{ display: 'inline-flex', alignItems: 'center', marginLeft: 6 }}>
+          <HelpIcon module={module} page={current} anchor={current === 'cloud' ? 'ccp4-cloud-tab' : 'setup-tab'}
+            label={current === 'cloud' ? 'CCP4 Cloud' : 'Setup'} />
+        </span>
       </div>
-      <ActiveComponent coreApi={coreApi} />
+      {current === 'cloud'
+        ? <CloudView coreApi={coreApi} canOpen={write('run')} />
+        : <SetupTab coreApi={coreApi} canWrite={write('setup')} />}
     </div>
   );
 }
-
-export default Dashboard;

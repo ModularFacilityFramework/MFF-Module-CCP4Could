@@ -1,7 +1,7 @@
 {
   "id": "ccp4cloud",
   "label": "CCP4 Cloud",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "tablePrefix": "ccp4cloud_",
   "mountPath": "/ccp4cloud",
   "backendEntry": "backend/index.js",
@@ -9,8 +9,14 @@
   "accessLevels": true,
   "pages": [
     {
-      "key": "overview",
-      "label": "Overview"
+      "key": "run",
+      "label": "Use CCP4 Cloud",
+      "openByDefault": true
+    },
+    {
+      "key": "setup",
+      "label": "CCP4 Cloud setup (administrators)",
+      "admin": true
     }
   ]
 }

@@ -1,0 +1,21 @@
+diff --git a/ccp4cloud-setup b/ccp4cloud-setup
+index 8e2591c..151d6cf 100755
+--- a/ccp4cloud-setup
++++ b/ccp4cloud-setup
+@@ -1980,7 +1980,15 @@ function action_status() {
+ # runs pm2 restart all on all hosts
+ function action_restart() {
+     check_install
+-    run_on_all_hosts 0 pm2 restart all
++    # First stop all processes
++    run_on_all_hosts 0 pm2 stop all
++    # Then start them again using the same logic as action_start
++    # If there are no processes, then load from previously saved
++    if [[ -z "$(run_on_all_hosts 0 pm2 -m status)" ]]; then
++        run_on_all_hosts 0 pm2 resurrect
++    else
++        run_on_all_hosts 0 pm2 start all
++    fi
+ }
+ 
+ # runs pm2 logs on all hosts
