@@ -8,7 +8,7 @@ const { createAccounts, md5, validLogin, userFile } = require('../backend/lib/cc
 
 // A stand-in for jsCoFE's front end: "=register" makes <storage>/cofe-users/<login>.user
 // the way jsCoFE's makeNewUser does (md5 of the given password, action chpwd).
-function fakeFrontEnd(storage, { mails }) {
+function fakeFrontEnd(storage, { mails, mailBodies }) {
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (d) => { body += d; });
@@ -18,7 +18,9 @@ function fakeFrontEnd(storage, { mails }) {
       if (req.url !== '/=register') return res.end(JSON.stringify({ status: 'wrongRequest' }));
       const file = path.join(storage, 'cofe-users', `${u.login}.user`);
       if (fs.existsSync(file)) return res.end(JSON.stringify({ status: 'existingLogin' }));
-      mails.push(u.pwd);
+      // jsCoFE mails the registration (with the password) to the given address.
+      if (u.email) mails.push(u.pwd);
+      mailBodies.push(u);
       fs.writeFileSync(file, JSON.stringify({ _type: 'UserData', name: u.name, email: u.email, login: u.login, pwd: md5(u.pwd), action: 'chpwd', role: 'user', settings: { onlogin: 'all_projects' } }, null, 2));
       return res.end(JSON.stringify({ status: 'ok' }));
     });
@@ -30,13 +32,14 @@ async function setup() {
   const storage = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-st-'));
   fs.mkdirSync(path.join(storage, 'cofe-users'));
   const mails = [];
-  const server = await fakeFrontEnd(storage, { mails });
+  const mailBodies = [];
+  const server = await fakeFrontEnd(storage, { mails, mailBodies });
   const kept = new Map();
   const secrets = { get: async (k) => kept.get(k) || null, set: async (k, v) => { kept.set(k, v); return true; } };
   const saved = [];
   const store = { saveAccount: async (id, login, o) => { saved.push({ id, login, ...o }); } };
   const accounts = createAccounts({ secrets, store, getFe: async () => ({ storage, feUrl: `http://127.0.0.1:${server.address().port}` }) });
-  return { storage, server, kept, saved, mails, accounts };
+  return { storage, server, kept, saved, mails, mailBodies, accounts };
 }
 
 const user = { id: 7, username: 'ntm109', first_name: 'Ada', last_name: 'Lovelace', email: 'ada@example.org' };
@@ -53,8 +56,9 @@ test('a missing account is made, the throw-away password is replaced, the real o
     assert.strictEqual(file.action, 'none');
     assert.strictEqual(file.name, 'Ada Lovelace');
     assert.strictEqual(t.kept.get('pwd.7'), r.password);
-    assert.notStrictEqual(t.mails[0], r.password, 'the password jsCoFE mailed and logged is not the real one');
-    assert.notStrictEqual(file.pwd, md5(t.mails[0]));
+    assert.strictEqual(t.mails.length, 0, 'jsCoFE was given no e-mail address, so it mails nobody');
+    assert.notStrictEqual(file.pwd, md5(t.mailBodies[0].pwd), 'the throw-away password is not the real one');
+    assert.strictEqual(file.email, 'ada@example.org', 'the real e-mail is written with the password');
     assert.strictEqual(t.saved[0].passwordSet, true);
   } finally { t.server.close(); }
 });
@@ -67,7 +71,7 @@ test('a second sign-in changes nothing', async () => {
     const b = await t.accounts.ensureAccount(user);
     assert.strictEqual(b.password, a.password);
     assert.strictEqual(fs.readFileSync(userFile(t.storage, 'ntm109'), 'utf8'), before);
-    assert.strictEqual(t.mails.length, 1);
+    assert.strictEqual(t.mailBodies.length, 1);
     assert.strictEqual(t.saved[1].passwordSet, false);
   } finally { t.server.close(); }
 });
@@ -77,7 +81,7 @@ test('two tabs at once make one account and one password', async () => {
   try {
     const [a, b] = await Promise.all([t.accounts.ensureAccount(user), t.accounts.ensureAccount(user)]);
     assert.strictEqual(a.password, b.password);
-    assert.strictEqual(t.mails.length, 1);
+    assert.strictEqual(t.mailBodies.length, 1);
   } finally { t.server.close(); }
 });
 
@@ -93,7 +97,8 @@ test('an existing account of the facility (unknown password) gets the module pas
     assert.strictEqual(after.feedback, 'accepted (2)');
     assert.deepStrictEqual(after.settings, { a: 1 });
     assert.strictEqual(fs.statSync(file).mode & 0o777, 0o640);
-    assert.strictEqual(t.mails.length, 0, 'no registration, so no mail');
+    assert.strictEqual(t.mailBodies.length, 0, 'no registration, so no mail');
+    assert.strictEqual(after.email, undefined, 'an existing account keeps its own e-mail data');
   } finally { t.server.close(); }
 });
 

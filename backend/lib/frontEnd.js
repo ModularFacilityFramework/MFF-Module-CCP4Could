@@ -20,4 +20,15 @@ async function readFrontEnd(store) {
   return { feUrl: `http://${host}:${port}`, storage };
 }
 
-module.exports = { readFrontEnd };
+// The address core's proxy sends the frame to. Core asks for it on every
+// request and wants an answer at once, so it is kept in memory and refreshed
+// whenever the Setup page saves the front end host or port.
+function createTarget(store, log = console) {
+  let target = 'http://127.0.0.1:19743';
+  const refresh = () => readFrontEnd(store).then((fe) => { target = fe.feUrl; }, (err) => {
+    if (err.code !== 'NOT_SET_UP') log.error('[ccp4cloud] front end address:', err.message);
+  });
+  return { get: () => target, refresh };
+}
+
+module.exports = { readFrontEnd, createTarget };

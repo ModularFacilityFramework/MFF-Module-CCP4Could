@@ -79,7 +79,10 @@ async function register(feUrl, user) {
   const res = await post(feUrl, '=register', {
     _type: 'UserData',
     name: user.name || user.login,
-    email: user.email || '',
+    // Empty on purpose: jsCoFE would e-mail the throw-away password to this
+    // address (an empty one makes it log "no recipient" and send nothing). The
+    // real e-mail is written into the account file with the password.
+    email: '',
     login: user.login,
     pwd: newPassword(), // throw-away: replaced at once by setPassword()
     licence: '',
@@ -92,12 +95,13 @@ async function register(feUrl, user) {
 // Write the md5 of `password` into the account file; the rest of the file is
 // kept as it is. A "change your password" request is cleared, because the
 // person never sets a password themselves.
-function setPassword(storage, login, password) {
+function setPassword(storage, login, password, { email } = {}) {
   const file = userFile(storage, login);
   const data = readUser(file);
   if (!data) throw new Error('The CCP4 Cloud account file is missing.');
   data.pwd = md5(password);
   if (data.action === 'chpwd') data.action = 'none';
+  if (email && !data.email) data.email = email;
   const tmp = `${file}.tmp-${process.pid}`;
   const mode = fs.statSync(file).mode & 0o777;
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode });
@@ -130,14 +134,16 @@ function createAccounts({ secrets, store, getFe, log = console }) {
     const key = `pwd.${id}`;
     let password = await secrets.get(key);
     let changed = false;
+    let fresh = false;
     if (!accountExists(storage, username)) {
-      await register(feUrl, { login: username, name: [user.first_name, user.last_name].filter(Boolean).join(' '), email: user.email });
+      fresh = true;
+      await register(feUrl, { login: username, name: [user.first_name, user.last_name].filter(Boolean).join(' ') });
       if (!accountExists(storage, username)) throw new Error('CCP4 Cloud made the account but its file is not there.');
       password = null;
     }
     if (!password) {
       password = newPassword();
-      setPassword(storage, username, password);
+      setPassword(storage, username, password, { email: fresh ? user.email : undefined });
       if (!(await secrets.set(key, password))) throw new Error('The password could not be kept.');
       changed = true;
     } else if (!passwordMatches(storage, username, password)) {

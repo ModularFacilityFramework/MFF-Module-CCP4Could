@@ -1,7 +1,7 @@
 {
   "id": "ccp4cloud",
   "label": "CCP4 Cloud",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "tablePrefix": "ccp4cloud_",
   "mountPath": "/ccp4cloud",
   "backendEntry": "backend/index.js",
@@ -17,6 +17,12 @@
       "key": "setup",
       "label": "CCP4 Cloud setup (administrators)",
       "admin": true
+    }
+  ],
+  "identifiedRoutes": [
+    {
+      "path": "/app",
+      "origin": "apps"
     }
   ]
 }

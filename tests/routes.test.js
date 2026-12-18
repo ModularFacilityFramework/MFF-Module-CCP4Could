@@ -2,7 +2,6 @@ const test = require('node:test');
 const assert = require('node:assert');
 const express = require('express');
 const buildSetupRouter = require('../backend/routes/setupRoutes');
-const buildSessionRouter = require('../backend/routes/sessionRoutes');
 const { createSetupService } = require('../backend/lib/setupService');
 
 function memoryStore() {
@@ -22,7 +21,7 @@ function memoryStore() {
   };
 }
 
-async function start({ embed = null, ensure } = {}) {
+async function start() {
   const pages = [];
   const coreApi = {
     authenticateToken: (req, res, next) => { req.user = { id: 3, username: 'ntm109', viewAs: req.headers['x-view-as'] ? 9 : undefined }; next(); },
@@ -38,7 +37,6 @@ async function start({ embed = null, ensure } = {}) {
   const app = express();
   app.use(express.json());
   app.use(buildSetupRouter(coreApi, service));
-  app.use(buildSessionRouter(coreApi, { accounts: { ensureAccount: ensure || (async () => ({ login: 'ntm109', password: 'p' })) }, embed }));
   const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   const url = `http://127.0.0.1:${server.address().port}`;
   const call = async (method, path, body, headers = {}) => {
@@ -53,8 +51,9 @@ test('the setup answers with labelled settings, in the setup order, and without 
   try {
     const r = await t.call('GET', '/setup');
     assert.strictEqual(r.status, 200);
-    assert.deepStrictEqual(r.body.settings.map((s) => s.key), ['storage', 'fe-port', 'nc1-use-slurm']);
+    assert.deepStrictEqual(r.body.settings.map((s) => s.key), ['storage', 'fe-port', 'url-report', 'nc1-use-slurm']);
     assert.strictEqual(r.body.settings[1].label, 'Front end port');
+    assert.strictEqual(r.body.settings[2].value, '', 'the e-mail link is shown before it is set');
     assert.strictEqual(r.body.empty, false);
     assert.ok(t.pages.includes('setup'));
   } finally { t.close(); }
@@ -93,38 +92,4 @@ test('Apply without the setup scripts says what to do first', async () => {
     assert.strictEqual(r.status, 400);
     assert.match(r.body.error, /scripts are not here yet/);
   } finally { t.close(); }
-});
-
-test('opening CCP4 Cloud: needs the run page; says plainly when core lacks the embedded part', async () => {
-  const t = await start();
-  try {
-    const r = await t.call('POST', '/session');
-    assert.strictEqual(r.status, 503);
-    assert.ok(t.pages.includes('run'));
-  } finally { t.close(); }
-});
-
-test('opening CCP4 Cloud: makes the account first, then hands over the page address; view-as is refused', async () => {
-  const seen = [];
-  const t = await start({
-    embed: { open: async (req, c) => { seen.push(c.login); return { src: '/x' }; } },
-    ensure: async (u) => { seen.push(u.username); return { login: u.username, password: 'p' }; }
-  });
-  try {
-    const r = await t.call('POST', '/session');
-    assert.deepStrictEqual(r.body, { src: '/x' });
-    assert.deepStrictEqual(seen, ['ntm109', 'ntm109']);
-    assert.strictEqual((await t.call('POST', '/session', null, { 'x-view-as': '1' })).status, 403);
-  } finally { t.close(); }
-});
-
-test('a login CCP4 Cloud cannot take is a clear 409, an account failure never shows internals', async () => {
-  const bad = await start({ embed: { open: async () => ({}) }, ensure: async () => { const e = new Error('The user name "1x" cannot be used'); e.code = 'BAD_LOGIN'; throw e; } });
-  const down = await start({ embed: { open: async () => ({}) }, ensure: async () => { throw new Error('connect ECONNREFUSED 127.0.0.1:19743 /home/x'); } });
-  try {
-    assert.strictEqual((await bad.call('POST', '/session')).status, 409);
-    const r = await down.call('POST', '/session');
-    assert.strictEqual(r.status, 502);
-    assert.ok(!/ECONNREFUSED|127\.0\.0\.1|\/home/.test(JSON.stringify(r.body)));
-  } finally { bad.close(); down.close(); }
 });

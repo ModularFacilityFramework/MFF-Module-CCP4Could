@@ -46,6 +46,10 @@ const KEYS = {
 // folders (the Setup page's folder list) and the setup's own bookkeeping.
 const GENERATED = ['fe-merge-config'];
 
+// Shown even when not saved yet, so they can be set: the link CCP4 Cloud puts in
+// its e-mails has to become the MFF page people use.
+const ALWAYS_SHOWN = ['url-report'];
+
 // Order of the keys on the page: as above, then any other key by name.
 const ORDER = Object.keys(KEYS);
 
@@ -81,4 +85,4 @@ function checkValue(key, value) {
   return { value: v };
 }
 
-module.exports = { GROUPS, KEYS, GENERATED, describe, sortKeys, checkValue };
+module.exports = { GROUPS, KEYS, GENERATED, ALWAYS_SHOWN, describe, sortKeys, checkValue };

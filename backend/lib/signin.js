@@ -1,72 +1,46 @@
-// Signing the person in: a script put into CCP4 Cloud's page (through the
-// proxy) that calls CCP4 Cloud's own login(user, password, sceneId, page) from
-// js-client/cofe.session.js, as its login page does.
-//
-// The password is never written into the page. The page's script asks for it
-// once, with a single-use code that lives 60 seconds and belongs to one MFF
-// person (see createTickets), then calls login().
-const crypto = require('crypto');
+// Signing the person in: a script that core puts into every page of CCP4 Cloud
+// (createEmbeddedApp's injectScript, served only to the signed-in person, never
+// cached). It calls CCP4 Cloud's own login(user, password, sceneId, page) from
+// js-client/cofe.session.js, as its login page does, whenever CCP4 Cloud shows
+// its login page: at the start and again after "Log out". Nobody sees the page.
 
-const TTL_MS = 60 * 1000;
-
-function createTickets({ now = () => Date.now() } = {}) {
-  const items = new Map();
-  const sweep = () => {
-    for (const [k, v] of items) if (v.expires <= now()) items.delete(k);
-  };
-  return {
-    // credentials: { login, password }
-    issue(userId, credentials) {
-      sweep();
-      const code = crypto.randomBytes(24).toString('base64url');
-      items.set(code, { userId: Number(userId), credentials, expires: now() + TTL_MS });
-      return code;
-    },
-    // Only the person it was made for, only once.
-    redeem(code, userId) {
-      sweep();
-      const item = items.get(String(code || ''));
-      if (!item) return null;
-      items.delete(String(code));
-      if (item.userId !== Number(userId)) return null;
-      return item.credentials;
-    },
-    size: () => items.size
-  };
+// Text safe inside a script: JSON, with everything that could end it escaped.
+function js(value) {
+  return JSON.stringify(value).replace(/</g, '\\u003c').replace(/[\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`);
 }
 
-// The script text. `credentialsUrl` is where the page asks for the password
-// (same address as the page, so it carries the page's own sign-in cookie).
-// It waits for CCP4 Cloud's login page, signs in once and stops.
-function buildSigninScript({ credentialsUrl, code }) {
-  const cfg = JSON.stringify({ url: credentialsUrl, code });
+function buildSigninScript({ login, password }) {
   return `(function () {
-  var cfg = ${cfg};
+  var who = ${js({ login, password })};
   var started = Date.now();
-  var asked = false;
-  function ready() {
+  var busySince = 0;
+  var tries = 0;
+  function onLoginPage() {
     return typeof login === 'function' && typeof __current_page !== 'undefined' &&
       __current_page && __current_page._type === 'LoginPage' && __current_page.sceneId;
   }
   function tick() {
-    if (asked) return;
-    if (Date.now() - started > 60000) return;
-    if (!ready()) return setTimeout(tick, 150);
-    asked = true;
-    var xhr = new XMLHttpRequest();
-    xhr.open('POST', cfg.url, true);
-    xhr.setRequestHeader('Content-Type', 'application/json');
-    xhr.onload = function () {
-      if (xhr.status !== 200) return;
-      var c = null;
-      try { c = JSON.parse(xhr.responseText); } catch (e) { return; }
-      if (c && c.login && c.password && ready()) login(c.login, c.password, __current_page.sceneId, 0);
-    };
-    xhr.send(JSON.stringify({ code: cfg.code }));
+    // A frame inside CCP4 Cloud never has login(): stop looking after a while.
+    if (typeof login !== 'function' && Date.now() - started > 20000) return;
+    if (onLoginPage()) {
+      var now = Date.now();
+      if (busySince && now - busySince < 8000) { setTimeout(tick, 400); return; }
+      // A wrong password must not loop for ever: three tries, then rest a minute.
+      if (tries >= 3 && now - busySince < 60000) { setTimeout(tick, 2000); return; }
+      if (now - busySince >= 60000) tries = 0;
+      tries += 1;
+      busySince = now;
+      login(who.login, who.password, __current_page.sceneId, 0);
+    } else if (busySince) {
+      // Signed in: the login page is gone.
+      busySince = 0;
+      tries = 0;
+    }
+    setTimeout(tick, 400);
   }
   tick();
 })();
 `;
 }
 
-module.exports = { createTickets, buildSigninScript, TTL_MS };
+module.exports = { buildSigninScript };

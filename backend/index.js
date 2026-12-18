@@ -10,9 +10,9 @@ const { createSetupRepo } = require('./lib/setupRepo');
 const { createJobs } = require('./lib/jobs');
 const { createSetupService } = require('./lib/setupService');
 const { createAccounts } = require('./lib/ccp4Accounts');
-const { readFrontEnd } = require('./lib/frontEnd');
+const { readFrontEnd, createTarget } = require('./lib/frontEnd');
 const buildSetupRouter = require('./routes/setupRoutes');
-const buildSessionRouter = require('./routes/sessionRoutes');
+const { createEmbedHooks } = require('./lib/embed');
 const buildDailyReport = require('./dailyReport');
 
 module.exports = function register(coreApi) {
@@ -24,19 +24,40 @@ module.exports = function register(coreApi) {
   const store = createStore(pool);
   const repo = createSetupRepo(config);
   const jobs = createJobs({ logsDir: config.logsDir });
-  const service = createSetupService({ store, config, repo, jobs });
+  const frontEnd = createTarget(store);
+  frontEnd.refresh();
+  const service = createSetupService({ store, config, repo, jobs, onSettingsChanged: frontEnd.refresh });
 
   const accounts = createAccounts({
     secrets: coreApi.secrets,
     store,
     getFe: () => readFrontEnd(store)
   });
-  // The shared embedded-app part of core is not in this MFF-core yet.
-  const embed = null;
-
   const router = express.Router();
   router.use(buildSetupRouter(moduleApi, service));
-  router.use(buildSessionRouter(moduleApi, { accounts, embed }));
+
+  // CCP4 Cloud itself, in a frame, through core's shared embedded-app part
+  // (core 0.1.416). On an older core the Cloud tab says what is missing.
+  if (typeof coreApi.createEmbeddedApp === 'function') {
+    const hooks = createEmbedHooks({ coreApi, accounts });
+    const app = coreApi.createEmbeddedApp({
+      router,
+      // The front end on this machine, as the Setup page has it (asked on every request).
+      target: () => frontEnd.get(),
+      websocket: false,
+      label: 'CCP4 Cloud',
+      // Opening needs the "run" page with write access, not just the module.
+      ticketGuards: [coreApi.requirePage('run')],
+      prepare: hooks.prepare,
+      injectScript: hooks.injectScript
+    });
+    // CCP4 Cloud's login is the MFF user name: a renamed person starts a new
+    // frame session, which makes (or finds) the account with the new name.
+    coreApi.onUsernameChange(async ({ userId, dryRun }) => {
+      if (!dryRun) app.end(Number(userId));
+      return undefined;
+    });
+  }
 
   coreApi.registerDailyReport(buildDailyReport(moduleApi), { area: 'other' });
   return {

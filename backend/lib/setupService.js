@@ -5,11 +5,11 @@
 const fs = require('fs');
 const path = require('path');
 const { run } = require('./run');
-const { describe, sortKeys, checkValue, GENERATED, GROUPS } = require('./settingsDef');
+const { describe, sortKeys, checkValue, GENERATED, GROUPS, ALWAYS_SHOWN } = require('./settingsDef');
 const { writeGenerated } = require('./setupFiles');
 const { importOnce } = require('./importer');
 
-function createSetupService({ store, config, repo, jobs, log = console }) {
+function createSetupService({ store, config, repo, jobs, onSettingsChanged = () => {}, log = console }) {
   // PATH as the setup itself sets it (CCP4 and pm2), plus what the backend has.
   function envFor(settings) {
     const extra = [];
@@ -21,8 +21,8 @@ function createSetupService({ store, config, repo, jobs, log = console }) {
   async function overview() {
     const imp = await importOnce({ store, config, log });
     const settings = await store.getSettings();
-    const keys = sortKeys(Object.keys(settings).filter((k) => !k.startsWith('meta.') && !GENERATED.includes(k)));
-    const rows = keys.map((k) => ({ ...describe(k), value: settings[k] }));
+    const keys = sortKeys([...new Set([...Object.keys(settings).filter((k) => !k.startsWith('meta.') && !GENERATED.includes(k)), ...ALWAYS_SHOWN])]);
+    const rows = keys.map((k) => ({ ...describe(k), value: settings[k] || '' }));
     const mounts = await store.listMounts();
     return {
       groups: GROUPS,
@@ -53,6 +53,7 @@ function createSetupService({ store, config, repo, jobs, log = console }) {
     const c = checkValue(key, value);
     if (c.error) return { error: c.error };
     await store.setSetting(key, c.value);
+    if (key === 'fe-host' || key === 'fe-port') onSettingsChanged();
     return { ok: true };
   }
 
