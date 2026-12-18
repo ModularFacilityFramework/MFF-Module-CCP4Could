@@ -2,7 +2,7 @@
   "name": "mff-module-ccp4cloud",
   "version": "0.1.0",
   "private": true,
-  "description": "MFF module: CCP4 Cloud (jsCoFE) inside MFF, as a sub-tab of MX, with automatic sign-in and managed setup scripts.",
+  "description": "MFF module: CCP4 Cloud (jsCoFE) inside MFF, with automatic sign-in and managed setup scripts.",
   "engines": {
     "node": ">=20.0.0"
   },
