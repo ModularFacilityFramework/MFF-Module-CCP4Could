@@ -8,23 +8,25 @@ const { spawn } = require('child_process');
 
 const MAX_READ = 400 * 1024;
 
-function createJobs({ logsDir, log = console }) {
+function createJobs({ logsDir: logsDirOf, log = console }) {
   let current = null;
-  const stateFile = path.join(logsDir, 'last.json');
+  // The folder is set on the Setup page, so it is asked each time.
+  const dirNow = () => (typeof logsDirOf === 'function' ? logsDirOf() : logsDirOf);
+  const stateFile = () => path.join(dirNow(), 'last.json');
 
   function save(job) {
     try {
-      fs.mkdirSync(logsDir, { recursive: true });
-      fs.writeFileSync(stateFile, JSON.stringify(job));
+      fs.mkdirSync(dirNow(), { recursive: true });
+      fs.writeFileSync(stateFile(), JSON.stringify(job));
     } catch (err) {
-      log.error(`[ccp4cloud] cannot write ${stateFile}: ${err.message}`);
+      log.error(`[ccp4cloud] cannot write ${stateFile()}: ${err.message}`);
     }
   }
 
   function last() {
     if (current) return { ...current };
     try {
-      const job = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      const job = JSON.parse(fs.readFileSync(stateFile(), 'utf8'));
       // The backend stopped while it ran: nobody knows how it ended.
       if (job.state === 'running') return { ...job, state: 'interrupted' };
       return job;
@@ -36,9 +38,9 @@ function createJobs({ logsDir, log = console }) {
   // steps: [{ title, file, args, cwd, env }]
   function start(name, steps) {
     if (current && current.state === 'running') return { ok: false, error: 'Another action is running.' };
-    fs.mkdirSync(logsDir, { recursive: true });
+    fs.mkdirSync(dirNow(), { recursive: true });
     const id = new Date().toISOString().replace(/[:.]/g, '-');
-    const logFile = path.join(logsDir, `${id}-${name}.log`);
+    const logFile = path.join(dirNow(), `${id}-${name}.log`);
     const job = { id, name, state: 'running', startedAt: new Date().toISOString(), finishedAt: null, logFile, exitCode: null };
     current = job;
     save(job);
@@ -86,9 +88,9 @@ function createJobs({ logsDir, log = console }) {
   // function to write lines to the log, and fails when it throws.
   function startFunction(name, title, fn) {
     if (current && current.state === 'running') return { ok: false, error: 'Another action is running.' };
-    fs.mkdirSync(logsDir, { recursive: true });
+    fs.mkdirSync(dirNow(), { recursive: true });
     const id = new Date().toISOString().replace(/[:.]/g, '-');
-    const logFile = path.join(logsDir, `${id}-${name}.log`);
+    const logFile = path.join(dirNow(), `${id}-${name}.log`);
     const job = { id, name, state: 'running', startedAt: new Date().toISOString(), finishedAt: null, logFile, exitCode: null };
     current = job;
     save(job);

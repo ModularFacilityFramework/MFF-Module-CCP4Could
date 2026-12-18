@@ -9,12 +9,13 @@ const { run } = require('./run');
 const SCRIPT = 'ccp4cloud-setup';
 const PATCH = 'restart-stop-start.patch';
 
-function createSetupRepo(config) {
-  const dir = config.scriptsDir;
-  const git = (args, opts) => run('git', ['-C', dir, ...args], { timeout: 120000, ...opts });
+function createSetupRepo(config, places) {
+  // The folder is set on the Setup page, so it is asked each time.
+  const dirNow = () => places.get().scriptsDir;
+  const git = (args, opts) => run('git', ['-C', dirNow(), ...args], { timeout: 120000, ...opts });
   const patchFile = path.join(config.patchesDir, PATCH);
 
-  const cloned = () => fs.existsSync(path.join(dir, '.git'));
+  const cloned = () => fs.existsSync(path.join(dirNow(), '.git'));
 
   async function patchState() {
     if (!cloned() || !fs.existsSync(patchFile)) return 'none';
@@ -59,6 +60,7 @@ function createSetupRepo(config) {
   // Clone on first use, else pull; the local change is taken off before and
   // put back after. Returns text for the log.
   async function update(log = () => {}) {
+    const dir = dirNow();
     fs.mkdirSync(path.dirname(dir), { recursive: true });
     if (!cloned()) {
       log(`Cloning ${config.scriptsUrl}`);
@@ -89,7 +91,11 @@ function createSetupRepo(config) {
     return a.ok ? { ok: true } : { ok: false, error: a.error };
   }
 
-  return { dir, script: path.join(dir, SCRIPT), cloned, status, update, applyPatch, patchFile };
+  return {
+    get dir() { return dirNow(); },
+    get script() { return path.join(dirNow(), SCRIPT); },
+    cloned, status, update, applyPatch, patchFile
+  };
 }
 
 module.exports = { createSetupRepo };

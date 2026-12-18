@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { parseCfg, formatCfg, parseFeCustom, formatFeCustom, writeGenerated } = require('../backend/lib/setupFiles');
-const { importOnce } = require('../backend/lib/importer');
+const { importFiles } = require('../backend/lib/importer');
 const { checkValue, describe } = require('../backend/lib/settingsDef');
 
 const CFG = `ccp4-dir: /home/linuxhomes/software/ccp4/ccp4-9
@@ -57,7 +57,7 @@ test('fe-custom.json round trip keeps the folder order and other keys', () => {
   assert.deepStrictEqual(JSON.parse(formatFeCustom([], withExtra.extra)), { y: 2, FrontEnd: { x: 1, cloud_mounts: {} } });
 });
 
-test('first run copies the old values once and never writes the old files', async () => {
+test('Import copies today\'s values, replaces same names, never removes, and never writes the old files', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-'));
   const cfg = path.join(dir, 'old.cfg');
   const fe = path.join(dir, 'fe-custom.json');
@@ -65,23 +65,26 @@ test('first run copies the old values once and never writes the old files', asyn
   fs.writeFileSync(fe, FE);
   const before = [fs.statSync(cfg).mtimeMs, fs.statSync(fe).mtimeMs];
   const store = memoryStore();
-  const config = { importCfg: cfg, importFeCustom: fe };
-  const r = await importOnce({ store, config });
-  assert.strictEqual(r.imported, true);
-  assert.strictEqual(store.settings['fe-port'], '19743');
+  store.updateMount = async (id, m) => { store.mounts[id - 1] = m; };
+  store.settings['storage'] = '/kept';
+  store.settings['fe-port'] = '1';
+  store.mounts.push({ name: 'data_0', path: '/old/path' });
+  const places = { get: () => ({ importCfg: cfg, importFeCustom: fe }) };
+  const r = await importFiles({ store, places });
+  assert.deepStrictEqual([r.ok, r.settings, r.folders], [true, 11, 2]);
+  assert.strictEqual(store.settings['fe-port'], '19743', 'a saved value is replaced by the old one');
+  assert.strictEqual(store.settings['storage'], '/kept', 'a saved value the old file lacks stays');
   assert.strictEqual(store.settings['fe-merge-config'], undefined);
-  assert.strictEqual(store.mounts.length, 2);
-  fs.writeFileSync(cfg, 'fe-port: 1\n');
-  assert.strictEqual((await importOnce({ store, config })).imported, false);
-  assert.strictEqual(store.settings['fe-port'], '19743');
-  assert.deepStrictEqual([fs.statSync(fe).mtimeMs], [before[1]]);
+  assert.deepStrictEqual(store.mounts.map((m) => m.name), ['data_0', 'Home folder']);
+  assert.strictEqual(store.mounts[0].path, '/home/data/data_0');
+  assert.deepStrictEqual([fs.statSync(cfg).mtimeMs, fs.statSync(fe).mtimeMs], before);
 });
 
-test('no old files: nothing imported and nothing marked', async () => {
+test('Import with a missing file says which one and changes nothing', async () => {
   const store = memoryStore();
-  const r = await importOnce({ store, config: { importCfg: null, importFeCustom: null } });
-  assert.strictEqual(r.imported, false);
-  assert.strictEqual(store.settings['meta.imported'], undefined);
+  const r = await importFiles({ store, places: { get: () => ({ importCfg: '/no/such.cfg', importFeCustom: '/no/such.json' }) } });
+  assert.match(r.error, /old setup file is not there/);
+  assert.deepStrictEqual(store.settings, {});
 });
 
 test('Apply writes the files from the saved values and points the setup at the generated folder list', () => {

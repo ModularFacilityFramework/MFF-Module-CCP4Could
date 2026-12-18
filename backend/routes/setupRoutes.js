@@ -21,6 +21,9 @@ module.exports = function buildSetupRouter(coreApi, service) {
   };
 
   router.get('/setup', ...guard, handle('Failed to read the setup', () => service.overview()));
+  router.put('/setup/places/:key', ...guard, handle('Failed to save the place',
+    (req) => service.setPlace(req.params.key, (req.body || {}).value)));
+  router.post('/setup/import', ...guard, handle('Failed to import', () => service.importOld()));
   router.put('/setup/settings/:key', ...guard, handle('Failed to save the setting',
     (req) => service.setSetting(req.params.key, (req.body || {}).value)));
   router.post('/setup/mounts', ...guard, handle('Failed to add the folder', (req) => service.addMount(req.body || {})));

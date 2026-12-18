@@ -7,9 +7,9 @@ const path = require('path');
 const { run } = require('./run');
 const { describe, sortKeys, checkValue, GENERATED, GROUPS, ALWAYS_SHOWN } = require('./settingsDef');
 const { writeGenerated } = require('./setupFiles');
-const { importOnce } = require('./importer');
+const { importFiles } = require('./importer');
 
-function createSetupService({ store, config, repo, jobs, onSettingsChanged = () => {}, log = console }) {
+function createSetupService({ store, config, places, repo, jobs, onSettingsChanged = () => {}, log = console }) {
   // PATH as the setup itself sets it (CCP4 and pm2), plus what the backend has.
   function envFor(settings) {
     const extra = [];
@@ -19,7 +19,6 @@ function createSetupService({ store, config, repo, jobs, onSettingsChanged = () 
   }
 
   async function overview() {
-    const imp = await importOnce({ store, config, log });
     const settings = await store.getSettings();
     const keys = sortKeys([...new Set([...Object.keys(settings).filter((k) => !k.startsWith('meta.') && !GENERATED.includes(k)), ...ALWAYS_SHOWN])]);
     const rows = keys.map((k) => ({ ...describe(k), value: settings[k] || '' }));
@@ -29,8 +28,8 @@ function createSetupService({ store, config, repo, jobs, onSettingsChanged = () 
       settings: rows,
       mounts,
       empty: rows.length === 0 && mounts.length === 0,
-      importFilesSet: !!(config.importCfg || config.importFeCustom),
-      imported: imp.imported || !!settings['meta.imported'],
+      places: places.list(),
+      imported: !!settings['meta.imported'],
       scripts: await repo.status(),
       ccp4cloud: await ccp4cloudInfo(settings),
       job: jobs.last()
@@ -116,12 +115,12 @@ function createSetupService({ store, config, repo, jobs, onSettingsChanged = () 
     } catch {
       extra = null;
     }
-    const { cfgPath } = writeGenerated(config.generatedDir, settings, mounts, extra);
+    const { cfgPath } = writeGenerated(places.get().generatedDir, settings, mounts, extra);
     const env = envFor(settings);
     const base = ['--use-config', cfgPath, '-y'];
     return jobs.start('apply', [
-      { title: 'Write the configuration (setup: install)', file: 'bash', args: [repo.script, ...base, 'install'], cwd: config.generatedDir, env },
-      { title: 'Restart CCP4 Cloud (setup: restart)', file: 'bash', args: [repo.script, ...base, 'restart'], cwd: config.generatedDir, env }
+      { title: 'Write the configuration (setup: install)', file: 'bash', args: [repo.script, ...base, 'install'], cwd: places.get().generatedDir, env },
+      { title: 'Restart CCP4 Cloud (setup: restart)', file: 'bash', args: [repo.script, ...base, 'restart'], cwd: places.get().generatedDir, env }
     ]);
   }
 
@@ -135,12 +134,20 @@ function createSetupService({ store, config, repo, jobs, onSettingsChanged = () 
     ]);
   }
 
+  const setPlace = (key, value) => places.set(key, value);
+
+  async function importOld() {
+    const r = await importFiles({ store, places });
+    if (r.ok) onSettingsChanged();
+    return r;
+  }
+
   function jobLog(offset) {
     const job = jobs.last();
     return { job, ...jobs.read(job, offset) };
   }
 
-  return { overview, setSetting, addMount, updateMount, deleteMount, checkScripts, updateScripts, apply, updateCcp4cloud, jobLog };
+  return { overview, setPlace, importOld, setSetting, addMount, updateMount, deleteMount, checkScripts, updateScripts, apply, updateCcp4cloud, jobLog };
 }
 
 module.exports = { createSetupService };

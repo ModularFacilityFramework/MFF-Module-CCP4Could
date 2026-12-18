@@ -5,6 +5,7 @@ const express = require('express');
 const manifest = require('../module.manifest.json');
 const { createPool } = require('./config/database');
 const { readConfig } = require('./lib/config');
+const { createPlaces } = require('./lib/places');
 const { createStore } = require('./lib/store');
 const { createSetupRepo } = require('./lib/setupRepo');
 const { createJobs } = require('./lib/jobs');
@@ -20,13 +21,15 @@ module.exports = function register(coreApi) {
   // holds for this module (see ./config/database.js).
   const pool = createPool(coreApi.getModuleConfig());
   const moduleApi = { ...coreApi, pool };
-  const config = readConfig(coreApi);
+  const config = readConfig();
   const store = createStore(pool);
-  const repo = createSetupRepo(config);
-  const jobs = createJobs({ logsDir: config.logsDir });
+  const places = createPlaces({ store, moduleDir: config.moduleDir });
+  places.refresh();
+  const repo = createSetupRepo(config, places);
+  const jobs = createJobs({ logsDir: () => places.get().logsDir });
   const frontEnd = createTarget(store);
   frontEnd.refresh();
-  const service = createSetupService({ store, config, repo, jobs, onSettingsChanged: frontEnd.refresh });
+  const service = createSetupService({ store, config, places, repo, jobs, onSettingsChanged: frontEnd.refresh });
 
   const accounts = createAccounts({
     secrets: coreApi.secrets,

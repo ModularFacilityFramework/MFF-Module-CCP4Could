@@ -81,6 +81,46 @@ function SettingDialog({ coreApi, setting, draft, setDraft, onClose, onSaved }) 
   );
 }
 
+// --- one place (a folder or file of the module itself), in a popup -------------
+function PlaceDialog({ coreApi, place, draft, setDraft, onSaved }) {
+  const { Dialog } = coreApi.ui;
+  const [problem, setProblem] = useState('');
+  const [busy, setBusy] = useState(false);
+  const save = async (value) => {
+    setBusy(true);
+    setProblem('');
+    try {
+      await coreApi.api.put(`${BASE}/places/${encodeURIComponent(place.key)}`, { value });
+      setDraft(null);
+      onSaved();
+    } catch (e) {
+      setProblem(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog title={place.label} onClose={() => setDraft(null)} width={640}
+      actions={(
+        <>
+          <button type="button" className="mff-btn" disabled={busy} onClick={() => save('')}>Use the usual place</button>
+          <span className="mff-spacer" />
+          <button type="button" className="mff-btn" onClick={() => setDraft(null)}>Cancel</button>
+          <button type="button" className="mff-btn mff-btn-primary" disabled={busy} onClick={() => save(draft.value)}>Save</button>
+        </>
+      )}>
+      {problem && <p className="mff-danger-text" role="alert">{problem}</p>}
+      <div className="mff-field">
+        <input className="mff-input mff-input-block mff-mono" value={draft.value} aria-label={place.label} autoFocus
+          onChange={(e) => setDraft({ ...draft, value: e.target.value })}
+          onKeyDown={(e) => { if (e.key === 'Enter') save(draft.value); }} />
+        <p className="mff-hint">{place.note}</p>
+        <p className="mff-hint">Usual place: <span className="mff-mono">{place.default}</span></p>
+      </div>
+    </Dialog>
+  );
+}
+
 // --- one folder, in a popup ----------------------------------------------------
 function MountDialog({ coreApi, draft, setDraft, onSaved }) {
   const { Dialog } = coreApi.ui;
@@ -147,6 +187,7 @@ export default function SetupTab({ coreApi, canWrite }) {
   const offset = useRef(0);
   const [settingDraft, setSettingDraft] = usePageState(`${manifest.id}.setup.settingDialog`, null);
   const [mountDraft, setMountDraft] = usePageState(`${manifest.id}.setup.mountDialog`, null);
+  const [placeDraft, setPlaceDraft] = usePageState(`${manifest.id}.setup.placeDialog`, null);
 
   const load = useCallback(() => api.get(BASE)
     .then((r) => { setData(r.data); setError(''); })
@@ -217,6 +258,7 @@ export default function SetupTab({ coreApi, canWrite }) {
   const cc = data.ccp4cloud;
   const job = data.job;
   const openSetting = settings.find((s) => settingDraft && s.key === settingDraft.key);
+  const openPlace = data.places.find((p) => placeDraft && p.key === placeDraft.key);
 
   const post = (path) => act(path, async () => { await api.post(`${BASE}${path}`); });
   const checkScripts = () => act('check', async () => {
@@ -232,12 +274,35 @@ export default function SetupTab({ coreApi, canWrite }) {
       {notice && <div className="mff-note">{notice}</div>}
 
       {data.empty && (
-        <div className="mff-note">
-          {data.importFilesSet
-            ? 'The old setup files could not be read. Check the two paths in core\'s .env, or add the settings by hand.'
-            : 'No settings are saved yet. The first run copies today\'s settings from the old files once their two paths are set in core\'s .env.'}
-        </div>
+        <div className="mff-note">No settings are saved yet. Press Import in &quot;Places&quot; to copy today&apos;s settings from the old files.</div>
       )}
+
+      <div className="mff-box">
+        <div className="mff-box-head"><h4 className="mff-box-title">{tip('places', 'Places')}</h4></div>
+        <div className="mff-table-wrap">
+          <table className="mff-table mff-table-compact">
+            <tbody>
+              {data.places.map((p) => (
+                <tr key={p.key}>
+                  <td>{p.label}</td>
+                  <td className="mff-mono">{p.value}</td>
+                  <td>
+                    <button type="button" className="mff-btn mff-btn-small" disabled={!canWrite}
+                      onClick={() => setPlaceDraft({ key: p.key, value: p.value })}>Edit</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="mff-toolbar">
+          <button type="button" className="mff-btn" disabled={!canWrite || !!busy}
+            onClick={() => act('import', async () => {
+              const r = await api.post(`${BASE}/import`);
+              setNotice(`Imported ${r.data.settings} settings and ${r.data.folders} folders.`);
+            })}>Import</button>
+        </div>
+      </div>
 
       <div className="mff-box">
         <div className="mff-box-head"><h4 className="mff-box-title">{tip('scripts', 'Setup scripts')}</h4></div>
@@ -361,6 +426,9 @@ export default function SetupTab({ coreApi, canWrite }) {
       {settingDraft && openSetting && (
         <SettingDialog coreApi={coreApi} setting={openSetting} draft={settingDraft} setDraft={setSettingDraft}
           onClose={() => setSettingDraft(null)} onSaved={load} />
+      )}
+      {placeDraft && openPlace && (
+        <PlaceDialog coreApi={coreApi} place={openPlace} draft={placeDraft} setDraft={setPlaceDraft} onSaved={load} />
       )}
       {mountDraft && <MountDialog coreApi={coreApi} draft={mountDraft} setDraft={setMountDraft} onSaved={load} />}
     </div>

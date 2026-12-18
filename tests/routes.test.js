@@ -3,6 +3,7 @@ const assert = require('node:assert');
 const express = require('express');
 const buildSetupRouter = require('../backend/routes/setupRoutes');
 const { createSetupService } = require('../backend/lib/setupService');
+const { createPlaces } = require('../backend/lib/places');
 
 function memoryStore() {
   const settings = { 'meta.imported': 'x', 'fe-port': '19743', 'nc1-use-slurm': '1', storage: '/s' };
@@ -10,6 +11,7 @@ function memoryStore() {
   return {
     getSettings: async () => ({ ...settings }),
     setSetting: async (k, v) => { settings[k] = v; },
+    deleteSetting: async (k) => { delete settings[k]; },
     listMounts: async () => mounts.map((m) => ({ ...m })),
     addMount: async (m) => {
       if (mounts.some((x) => x.name === m.name)) { const e = new Error('dup'); e.code = 'ER_DUP_ENTRY'; throw e; }
@@ -23,14 +25,18 @@ function memoryStore() {
 
 async function start() {
   const pages = [];
+  const store = memoryStore();
   const coreApi = {
     authenticateToken: (req, res, next) => { req.user = { id: 3, username: 'ntm109', viewAs: req.headers['x-view-as'] ? 9 : undefined }; next(); },
     requirePage: (p) => (req, res, next) => { pages.push(p); next(); },
     listUsers: async () => [{ id: 3, username: 'ntm109', first_name: 'A', last_name: 'B', email: 'a@b' }]
   };
+  const places = createPlaces({ store, moduleDir: '/mod' });
+  await places.refresh();
   const service = createSetupService({
-    store: memoryStore(),
-    config: { importCfg: null, importFeCustom: null, generatedDir: '/nonexistent' },
+    store,
+    config: {},
+    places,
     repo: { status: async () => ({ cloned: false, url: 'u' }), cloned: () => false, update: async () => ({ ok: true }) },
     jobs: { last: () => null, read: () => ({ text: '', offset: 0, cut: false }), start: () => ({ ok: true }), startFunction: () => ({ ok: true }) }
   });
@@ -91,5 +97,26 @@ test('Apply without the setup scripts says what to do first', async () => {
     const r = await t.call('POST', '/setup/apply');
     assert.strictEqual(r.status, 400);
     assert.match(r.body.error, /scripts are not here yet/);
+  } finally { t.close(); }
+});
+
+test('the three places have today\'s defaults, can be changed, and go back to the default when emptied', async () => {
+  const t = await start();
+  try {
+    const first = (await t.call('GET', '/setup')).body.places;
+    assert.deepStrictEqual(first.map((p) => p.key), ['dataDir', 'importCfg', 'importFeCustom']);
+    assert.strictEqual(first[1].value, '/home/local/nusbf/ccp4cloud_server_nusbf/.ccp4cloud-setup.cfg');
+    assert.strictEqual(first[2].value, '/home/linuxhomes/namlb/Downloads/ccp4cloud-setup/fe-custom.json');
+    assert.strictEqual(first[0].value, '/mod/.data');
+    assert.strictEqual((await t.call('PUT', '/setup/places/dataDir', { value: 'relative' })).status, 400);
+    assert.strictEqual((await t.call('PUT', '/setup/places/dataDir', { value: '/a/../b' })).status, 400);
+    assert.strictEqual((await t.call('PUT', '/setup/places/nope', { value: '/a' })).status, 400);
+    assert.strictEqual((await t.call('PUT', '/setup/places/dataDir', { value: '/srv/cc' })).status, 200);
+    const next = (await t.call('GET', '/setup')).body.places[0];
+    assert.deepStrictEqual([next.value, next.isDefault], ['/srv/cc', false]);
+    await t.call('PUT', '/setup/places/dataDir', { value: '' });
+    assert.strictEqual((await t.call('GET', '/setup')).body.places[0].value, '/mod/.data');
+    await t.call('PUT', '/setup/places/importCfg', { value: '/no/such/file.cfg' });
+    assert.strictEqual((await t.call('POST', '/setup/import')).status, 400, 'a file that is not there is said, not thrown');
   } finally { t.close(); }
 });

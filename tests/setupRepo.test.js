@@ -37,11 +37,11 @@ function fixture() {
   git(origin, 'add', '.');
   git(origin, 'commit', '-qm', 'first');
   const config = {
-    scriptsDir: path.join(root, 'data', 'ccp4cloud-setup'),
     scriptsUrl: origin,
     patchesDir: path.resolve(__dirname, '..', 'patches')
   };
-  return { root, origin, config, repo: createSetupRepo(config) };
+  const places = { get: () => ({ scriptsDir: path.join(root, 'data', 'ccp4cloud-setup') }) };
+  return { root, origin, config, repo: createSetupRepo(config, places) };
 }
 
 test('first update copies the scripts and puts the restart change in place', async () => {
