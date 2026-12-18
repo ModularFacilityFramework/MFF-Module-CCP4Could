@@ -38,7 +38,8 @@ async function start() {
     config: {},
     places,
     repo: { status: async () => ({ cloned: false, url: 'u' }), cloned: () => false, update: async () => ({ ok: true }) },
-    jobs: { last: () => null, read: () => ({ text: '', offset: 0, cut: false }), start: () => ({ ok: true }), startFunction: () => ({ ok: true }) }
+    jobs: { last: () => null, read: () => ({ text: '', offset: 0, cut: false }), start: () => ({ ok: true }), startFunction: () => ({ ok: true }) },
+    detect: () => ({ found: false, why: 'not running' })
   });
   const app = express();
   app.use(express.json());

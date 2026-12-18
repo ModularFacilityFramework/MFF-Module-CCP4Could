@@ -4,7 +4,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
-const { createAccounts, md5, validLogin, userFile } = require('../backend/lib/ccp4Accounts');
+const { createAccounts, md5, validLogin, userFile: userFileIn } = require('../backend/lib/ccp4Accounts');
+const userFile = (storage, login) => userFileIn(path.join(storage, 'cofe-users'), login);
 
 // A stand-in for jsCoFE's front end: "=register" makes <storage>/cofe-users/<login>.user
 // the way jsCoFE's makeNewUser does (md5 of the given password, action chpwd).
@@ -38,7 +39,7 @@ async function setup() {
   const secrets = { get: async (k) => kept.get(k) || null, set: async (k, v) => { kept.set(k, v); return true; } };
   const saved = [];
   const store = { saveAccount: async (id, login, o) => { saved.push({ id, login, ...o }); } };
-  const accounts = createAccounts({ secrets, store, getFe: async () => ({ storage, feUrl: `http://127.0.0.1:${server.address().port}` }) });
+  const accounts = createAccounts({ secrets, store, getFe: async () => ({ usersDir: path.join(storage, 'cofe-users'), feUrl: `http://127.0.0.1:${server.address().port}` }) });
   return { storage, server, kept, saved, mails, mailBodies, accounts };
 }
 
@@ -131,7 +132,7 @@ test('when CCP4 Cloud is not running the sign-in says so and writes nothing', as
   const t = await setup();
   t.server.close();
   const accounts = createAccounts({ secrets: { get: async () => null, set: async () => true }, store: { saveAccount: async () => {} },
-    getFe: async () => ({ storage: t.storage, feUrl: 'http://127.0.0.1:1' }) });
+    getFe: async () => ({ usersDir: path.join(t.storage, 'cofe-users'), feUrl: 'http://127.0.0.1:1' }) });
   await assert.rejects(accounts.ensureAccount(user));
   assert.deepStrictEqual(fs.readdirSync(path.join(t.storage, 'cofe-users')), []);
 });

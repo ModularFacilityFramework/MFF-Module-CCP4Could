@@ -79,7 +79,7 @@ test('the password cannot end the script early', () => {
 test('the front end address follows the Setup page', async () => {
   let settings = {};
   const store = { getSettings: async () => settings };
-  const t = createTarget(store, quiet);
+  const t = createTarget(store, quiet, () => ({ found: false }));
   assert.strictEqual(t.get(), 'http://127.0.0.1:19743');
   settings = { 'fe-host': 'localhost', 'fe-port': '19800', storage: '/s' };
   await t.refresh();

@@ -8,7 +8,7 @@
 //     throw-away password (jsCoFE e-mails and logs that one, so it must be
 //     useless afterwards);
 //   - the real random password is then written as its md5 hash (jsCoFE's own
-//     hashing) into the account file <storage>/cofe-users/<login>.user, the
+//     hashing) into the account file <users folder>/<login>.user, the
 //     same field the "change password" page writes. jsCoFE reads that file at
 //     every login, so nothing is restarted and no CCP4 Cloud code changes.
 // Everything that touches jsCoFE is in this file, so it can be swapped.
@@ -28,10 +28,10 @@ function validLogin(login) {
   return typeof login === 'string' && LOGIN_RE.test(login);
 }
 
-function userFile(storage, login) {
+function userFile(usersDir, login) {
   if (!validLogin(login)) throw new Error('This user name cannot be a CCP4 Cloud login.');
-  if (!storage || !path.isAbsolute(storage)) throw new Error('The CCP4 Cloud storage folder is not set on the Setup page.');
-  return path.join(storage, 'cofe-users', `${login}.user`);
+  if (!usersDir || !path.isAbsolute(usersDir)) throw new Error('The CCP4 Cloud users folder is not known: set the storage folder on the Setup page.');
+  return path.join(usersDir, `${login}.user`);
 }
 
 function readUser(file) {
@@ -95,8 +95,8 @@ async function register(feUrl, user) {
 // Write the md5 of `password` into the account file; the rest of the file is
 // kept as it is. A "change your password" request is cleared, because the
 // person never sets a password themselves.
-function setPassword(storage, login, password, { email } = {}) {
-  const file = userFile(storage, login);
+function setPassword(usersDir, login, password, { email } = {}) {
+  const file = userFile(usersDir, login);
   const data = readUser(file);
   if (!data) throw new Error('The CCP4 Cloud account file is missing.');
   data.pwd = md5(password);
@@ -108,13 +108,13 @@ function setPassword(storage, login, password, { email } = {}) {
   fs.renameSync(tmp, file);
 }
 
-function passwordMatches(storage, login, password) {
-  const data = readUser(userFile(storage, login));
+function passwordMatches(usersDir, login, password) {
+  const data = readUser(userFile(usersDir, login));
   return !!data && data.pwd === md5(password);
 }
 
-function accountExists(storage, login) {
-  return !!readUser(userFile(storage, login));
+function accountExists(usersDir, login) {
+  return !!readUser(userFile(usersDir, login));
 }
 
 // The module's one entry point: make the account and the stored password
@@ -125,7 +125,7 @@ function createAccounts({ secrets, store, getFe, log = console }) {
 
   async function ensure(user) {
     const { id, username } = user;
-    const { storage, feUrl } = await getFe();
+    const { usersDir, feUrl } = await getFe();
     if (!validLogin(username)) {
       const e = new Error(`The user name "${username}" cannot be used as a CCP4 Cloud login (letters, numbers, . _ -, starting with a letter).`);
       e.code = 'BAD_LOGIN';
@@ -135,20 +135,20 @@ function createAccounts({ secrets, store, getFe, log = console }) {
     let password = await secrets.get(key);
     let changed = false;
     let fresh = false;
-    if (!accountExists(storage, username)) {
+    if (!accountExists(usersDir, username)) {
       fresh = true;
       await register(feUrl, { login: username, name: [user.first_name, user.last_name].filter(Boolean).join(' ') });
-      if (!accountExists(storage, username)) throw new Error('CCP4 Cloud made the account but its file is not there.');
+      if (!accountExists(usersDir, username)) throw new Error('CCP4 Cloud made the account but its file is not there.');
       password = null;
     }
     if (!password) {
       password = newPassword();
-      setPassword(storage, username, password, { email: fresh ? user.email : undefined });
+      setPassword(usersDir, username, password, { email: fresh ? user.email : undefined });
       if (!(await secrets.set(key, password))) throw new Error('The password could not be kept.');
       changed = true;
-    } else if (!passwordMatches(storage, username, password)) {
+    } else if (!passwordMatches(usersDir, username, password)) {
       // Changed inside CCP4 Cloud (or by an admin reset): put ours back.
-      setPassword(storage, username, password);
+      setPassword(usersDir, username, password);
       changed = true;
     }
     await store.saveAccount(id, username, { passwordSet: changed });

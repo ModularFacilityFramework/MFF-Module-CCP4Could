@@ -1,7 +1,7 @@
 {
   "id": "ccp4cloud",
   "label": "CCP4 Cloud",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "tablePrefix": "ccp4cloud_",
   "mountPath": "/ccp4cloud",
   "backendEntry": "backend/index.js",

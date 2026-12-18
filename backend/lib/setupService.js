@@ -8,8 +8,9 @@ const { run } = require('./run');
 const { describe, sortKeys, checkValue, GENERATED, GROUPS, ALWAYS_SHOWN } = require('./settingsDef');
 const { writeGenerated } = require('./setupFiles');
 const { importFiles } = require('./importer');
+const liveFrontEnd = require('./liveFrontEnd');
 
-function createSetupService({ store, config, places, repo, jobs, onSettingsChanged = () => {}, log = console }) {
+function createSetupService({ store, config, places, repo, jobs, onSettingsChanged = () => {}, detect = liveFrontEnd.detect, log = console }) {
   // PATH as the setup itself sets it (CCP4 and pm2), plus what the backend has.
   function envFor(settings) {
     const extra = [];
@@ -20,18 +21,22 @@ function createSetupService({ store, config, places, repo, jobs, onSettingsChang
 
   async function overview() {
     const settings = await store.getSettings();
-    const keys = sortKeys([...new Set([...Object.keys(settings).filter((k) => !k.startsWith('meta.') && !GENERATED.includes(k)), ...ALWAYS_SHOWN])]);
-    const rows = keys.map((k) => ({ ...describe(k), value: settings[k] || '' }));
+    // What the running CCP4 Cloud says about itself: shown for every value not saved here.
+    const live = detect();
+    const found = liveFrontEnd.suggestions(live);
+    const keys = sortKeys([...new Set([...Object.keys(settings).filter((k) => !k.startsWith('meta.') && !GENERATED.includes(k)), ...ALWAYS_SHOWN, ...Object.keys(found)])]);
+    const rows = keys.map((k) => ({ ...describe(k), value: settings[k] || '', found: found[k] || '' }));
     const mounts = await store.listMounts();
     return {
       groups: GROUPS,
       settings: rows,
       mounts,
-      empty: rows.length === 0 && mounts.length === 0,
+      empty: Object.keys(settings).filter((k) => !k.startsWith('meta.')).length === 0 && mounts.length === 0,
+      frontEnd: { found: live.found, config: live.config || '', why: live.why || '' },
       places: places.list(),
       imported: !!settings['meta.imported'],
       scripts: await repo.status(),
-      ccp4cloud: await ccp4cloudInfo(settings),
+      ccp4cloud: await ccp4cloudInfo({ ...settings, 'install-dir': settings['install-dir'] || found['install-dir'] }),
       job: jobs.last()
     };
   }

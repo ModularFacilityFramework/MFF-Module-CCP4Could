@@ -19,6 +19,8 @@ const MOUNT_COLUMNS = { name: (m) => m.name, path: (m) => m.path };
 
 function shownValue(s) {
   if (s.type === 'bool') return s.value === '1' ? 'On' : s.value === '0' ? 'Off' : '';
+  // Not saved here: the value CCP4 Cloud itself is running with.
+  if (!s.value && s.found) return `${s.found} (found in CCP4 Cloud)`;
   return s.value;
 }
 
@@ -336,6 +338,10 @@ export default function SetupTab({ coreApi, canWrite }) {
       <div className="mff-box">
         <div className="mff-box-head"><h4 className="mff-box-title">{tip('ccp4cloud', 'CCP4 Cloud')}</h4></div>
         <dl className="mff-facts">
+          <dt>Front end</dt>
+          <dd>{data.frontEnd.found
+            ? <>Running; its settings are read from <span className="mff-mono">{data.frontEnd.config}</span></>
+            : data.frontEnd.why}</dd>
           <dt>Version</dt>
           <dd>{cc.found ? <>{cc.short} · {dates.formatDateTime(cc.date)} · {cc.subject}</> : 'Not found in the install folder'}</dd>
         </dl>
