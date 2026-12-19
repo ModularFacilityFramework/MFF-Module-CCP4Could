@@ -52,6 +52,17 @@ function parseWhoareyou(text) {
   return m ? { version: m[1], date: m[2] || '', ccp4: m[3], state: m[4] } : null;
 }
 
+// The oldest Node major version a package says it works with ("^16 || >=18" -> 16).
+function nodeMajorOf(range) {
+  const mins = String(range || '').split('||').map((alt) => {
+    const a = alt.trim();
+    if (a.startsWith('<')) return 0;
+    const m = /(\d+)/.exec(a);
+    return m ? Number(m[1]) : 0;
+  });
+  return mins.length ? Math.min(...mins) : 0;
+}
+
 function getText(url, timeout = 4000) {
   return new Promise((resolve) => {
     const req = http.get(url, { timeout }, (res) => {
@@ -103,6 +114,26 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
     const label = m ? m[1] : '';
     if (label) labelCache.set(commit, label);
     return label;
+  }
+
+  // The newest Node the packages of a commit ask for (its package-lock.json), cached.
+  const engineCache = new Map();
+  async function engineNeed(dir, commit) {
+    if (engineCache.has(commit)) return engineCache.get(commit);
+    const r = await git(dir, ['show', `${commit}:package-lock.json`]);
+    let need = null;
+    try {
+      const lock = JSON.parse(r.stdout);
+      for (const [name, p] of Object.entries(lock.packages || {})) {
+        if (!name || p.dev || !p.engines || !p.engines.node) continue;
+        const major = nodeMajorOf(p.engines.node);
+        if (major && (!need || major > need.major)) need = { major, pkg: name.replace(/^.*node_modules\//, '') };
+      }
+    } catch {
+      need = null;
+    }
+    engineCache.set(commit, need);
+    return need;
   }
 
   async function ccp4Remote(dir) {
@@ -175,10 +206,21 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
     const running = ctx.feUrl ? parseWhoareyou(await whoareyou(`${ctx.feUrl}/whoareyou`)) : null;
     const list = await candidates(dir, installed);
     const table = needs || undefined;
-    for (const c of list) {
+    // The Node the server runs (as update.sh sets its PATH).
+    const nodeRun = await runLogged('node', ['--version'], { cwd: dir, env: toolEnv(ctx) }, () => {});
+    const nodeVersion = /v?(\d+\.\d+\.\d+)/.exec(nodeRun.out) ? /v?(\d+\.\d+\.\d+)/.exec(nodeRun.out)[1] : '';
+    const nodeMajor = nodeVersion ? Number(nodeVersion.split('.')[0]) : 0;
+    await Promise.all(list.map(async (c) => {
       c.direction = direction(c, installed);
-      c.needsNote = needsText(c.number, running && running.ccp4, table);
-    }
+      const notes = [needsText(c.number, running && running.ccp4, table)];
+      if (nodeMajor && c.direction !== 'installed') {
+        const e = await engineNeed(dir, c.commit);
+        if (e && e.major > nodeMajor) {
+          notes.push(`Its packages need Node ${e.major} or newer (${e.pkg}); the server runs Node ${nodeVersion}, which comes with ${ctx.ccp4Dir ? path.basename(ctx.ccp4Dir) : 'CCP4'}.`);
+        }
+      }
+      c.needsNote = notes.filter(Boolean).join(' ');
+    }));
     const order = { release: 0, branch: 1, earlier: 2 };
     list.sort((a, b) => order[a.group] - order[b.group]
       || (a.group === 'release' ? compareNumbers(b.tagNumber, a.tagNumber) : Date.parse(b.date) - Date.parse(a.date)));
@@ -188,6 +230,7 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
       installed,
       changed: dirty.ok ? dirty.stdout.split('\n').filter(Boolean).map((l) => l.slice(3)) : [],
       running,
+      node: nodeVersion,
       // The code is not what the programs run: a restart is missing.
       restartNeeded: !!(running && installed.version && shortNumber(installed.version) !== running.version),
       remote: await ccp4Remote(dir),

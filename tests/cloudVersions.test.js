@@ -71,6 +71,7 @@ pm2 restart all
   }
   const ccp4 = path.join(root, 'ccp4');
   fs.mkdirSync(path.join(ccp4, 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(ccp4, 'bin', 'node'), '#!/bin/sh\necho v16.20.2\n', { mode: 0o755 });
   fs.writeFileSync(path.join(ccp4, 'bin', 'npm'), `#!/bin/sh\n${opts.npmFails ? 'echo "npm ERR!"; exit 1' : `echo npm >> "${marks}/npm"`}\n`, { mode: 0o755 });
 
   const jobs = createJobs({ logsDir: path.join(root, 'logs'), log: quiet });
@@ -312,4 +313,23 @@ test('a tag that differs from CCP4\'s is kept and is not reported as GitLab bein
   assert.strictEqual(done.job.state, 'ok', done.log);
   assert.match(done.log, /1 tag differs from CCP4's/);
   assert.ok(ids(await f.versions.overview()).includes('tag:jscofe_v1.8.018'));
+});
+
+test('packages that need a newer Node than the server runs are said so before installing', async () => {
+  const f = fixture();
+  fs.writeFileSync(path.join(f.gl, 'package-lock.json'), JSON.stringify({ packages: {
+    '': {},
+    'node_modules/nodemailer': { engines: { node: '>=20.0.0' } },
+    'node_modules/old': { engines: { node: '^14.0.0 || >=16' } },
+    'node_modules/devonly': { dev: true, engines: { node: '>=22' } }
+  } }));
+  git(f.gl, 'add', '.');
+  git(f.gl, 'commit', '-qm', 'needs node 20');
+  git(f.gl, 'tag', '-a', 'jscofe_v1.8.019', '-m', 'x');
+  git(f.code, 'fetch', '-q', '--tags', 'gitlab-test');
+  const ov = await f.versions.overview();
+  assert.strictEqual(ov.node, '16.20.2');
+  const c = ov.candidates.find((x) => x.id === 'tag:jscofe_v1.8.019');
+  assert.match(c.needsNote, /need Node 20 or newer \(nodemailer\); the server runs Node 16\.20\.2/);
+  assert.strictEqual(ov.candidates.find((x) => x.id === 'tag:jscofe_v1.8.017.1').needsNote, '', 'no lock file: nothing to say');
 });
