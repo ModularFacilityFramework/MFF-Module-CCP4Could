@@ -8,15 +8,20 @@
 //     stay) whose upstream is the local branch `mff-target`, which is at the same
 //     commit, so the install's own update.sh (`git pull`, then `pm2 restart all`)
 //     finds nothing to pull and leaves the chosen version in place,
-//   - runs `npm install` only when the package files differ,
+//   - when the version runs on another CCP4 (1.8.017 needs CCP4 10, older ones
+//     CCP4 9), sets the CCP4 folder in MFF's saved setup settings and runs the
+//     setup's own `install` so start.d and update.sh use that CCP4,
+//   - runs `npm install` only when the package files differ, with the Node of
+//     the CCP4 the version runs on,
 //   - runs the install's update.sh,
-//   - and asks the front end (whoareyou) which version it now runs.
+//   - and asks the front end (whoareyou) which version and CCP4 it now runs.
+// The programs get a clean environment (see runLogged.js).
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
-const { spawn } = require('child_process');
 const { run } = require('./run');
-const { needsText } = require('./ccp4Needs');
+const { ccp4MajorFor, majorOf } = require('./ccp4Needs');
+const { cleanEnv, runLogged } = require('./runLogged');
 
 const GITLAB_URL = 'https://gitlab.com/CCP4/jsCoFE.git';
 const GITLAB_RE = /gitlab\.com[:/]CCP4\/jsCoFE(\.git)?\/?$/i;
@@ -76,29 +81,10 @@ function getText(url, timeout = 4000) {
   });
 }
 
-// Run a program, copy its output into the log, give back the exit code.
-function runLogged(file, args, { cwd, env }, say) {
-  return new Promise((resolve) => {
-    let child;
-    try {
-      child = spawn(file, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    } catch (err) {
-      say(`Could not start ${file}: ${err.message}`);
-      return resolve({ code: -1, out: '' });
-    }
-    let out = '';
-    const take = (d) => { out += d; say(String(d).replace(/\n$/, '')); };
-    child.stdout.on('data', take);
-    child.stderr.on('data', take);
-    child.on('error', (err) => { say(`Could not start ${file}: ${err.message}`); resolve({ code: -1, out }); });
-    child.on('close', (code) => resolve({ code, out }));
-  });
-}
-
-function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 90000, pollMs = 2000, needs, gitlabUrl = GITLAB_URL, gitlabRe = GITLAB_RE, log = console }) {
+function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 90000, pollMs = 2000, needs, gitlabUrl = GITLAB_URL, gitlabRe = GITLAB_RE, hooks = {}, log = console }) {
   const labelCache = new Map();
 
-  const gitEnv = () => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' });
+  const gitEnv = () => ({ ...cleanEnv(), GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' });
   async function repoOf() {
     const ctx = await getContext();
     const dir = ctx.installDir ? path.join(ctx.installDir, 'jscofe') : '';
@@ -189,6 +175,33 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
     return Date.parse(c.date) >= Date.parse(installed.date) ? 'newer' : 'older';
   }
 
+  // The Node of a CCP4 folder (empty when it has none).
+  const nodeCache = new Map();
+  async function nodeOf(ccp4Dir) {
+    if (!ccp4Dir) return '';
+    if (nodeCache.has(ccp4Dir)) return nodeCache.get(ccp4Dir);
+    const env = { ...cleanEnv(), PATH: [path.join(ccp4Dir, 'bin'), cleanEnv().PATH || ''].join(path.delimiter) };
+    const r = fs.existsSync(path.join(ccp4Dir, 'bin', 'node')) ? await runLogged('node', ['--version'], { env }, () => {}) : { out: '' };
+    const m = /v?(\d+\.\d+\.\d+)/.exec(r.out);
+    const v = m ? m[1] : '';
+    if (v) nodeCache.set(ccp4Dir, v);
+    return v;
+  }
+
+  // Which CCP4 a version runs on: the folder next to the CCP4 folder now
+  // (ccp4-9 -> ccp4-10), and whether the server has to be moved.
+  function planFor(number, ctx) {
+    if (!ctx.ccp4Dir) return null;
+    const major = ccp4MajorFor(number, needs);
+    const dir = path.join(path.dirname(ctx.ccp4Dir), `ccp4-${major}`);
+    return {
+      major,
+      dir,
+      move: path.resolve(dir) !== path.resolve(ctx.ccp4Dir),
+      exists: fs.existsSync(path.join(dir, 'bin', 'ccp4.setup-sh'))
+    };
+  }
+
   async function overview() {
     const { ctx, dir, ok } = await repoOf();
     if (!ok) {
@@ -205,21 +218,28 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
     const dirty = await git(dir, ['status', '--porcelain', '--untracked-files=no']);
     const running = ctx.feUrl ? parseWhoareyou(await whoareyou(`${ctx.feUrl}/whoareyou`)) : null;
     const list = await candidates(dir, installed);
-    const table = needs || undefined;
-    // The Node the server runs (as update.sh sets its PATH).
-    const nodeRun = await runLogged('node', ['--version'], { cwd: dir, env: toolEnv(ctx) }, () => {});
-    const nodeVersion = /v?(\d+\.\d+\.\d+)/.exec(nodeRun.out) ? /v?(\d+\.\d+\.\d+)/.exec(nodeRun.out)[1] : '';
-    const nodeMajor = nodeVersion ? Number(nodeVersion.split('.')[0]) : 0;
+    // The CCP4 now, and the Node each CCP4 brings.
+    const nowMajor = majorOf(running && running.ccp4) || majorOf(ctx.ccp4Dir ? path.basename(ctx.ccp4Dir) : '');
+    const nodeVersion = await nodeOf(ctx.ccp4Dir);
     await Promise.all(list.map(async (c) => {
       c.direction = direction(c, installed);
-      const notes = [needsText(c.number, running && running.ccp4, table)];
-      if (nodeMajor && c.direction !== 'installed') {
+      const plan = planFor(c.number, ctx);
+      c.ccp4 = plan ? { major: plan.major, move: plan.move, exists: plan.exists } : null;
+      const warn = [];
+      c.moveNote = '';
+      if (plan && plan.move && c.direction !== 'installed') {
+        c.moveNote = `The server will move from CCP4 ${nowMajor || '?'} to CCP4 ${plan.major}.`;
+        if (!plan.exists) warn.push(`This version runs on CCP4 ${plan.major}, but ${plan.dir} is not on this server.`);
+      }
+      if (plan && plan.exists && c.direction !== 'installed') {
+        const nodeV = await nodeOf(plan.dir);
+        const nodeMajor = nodeV ? Number(nodeV.split('.')[0]) : 0;
         const e = await engineNeed(dir, c.commit);
-        if (e && e.major > nodeMajor) {
-          notes.push(`Its packages need Node ${e.major} or newer (${e.pkg}); the server runs Node ${nodeVersion}, which comes with ${ctx.ccp4Dir ? path.basename(ctx.ccp4Dir) : 'CCP4'}.`);
+        if (nodeMajor && e && e.major > nodeMajor) {
+          warn.push(`Its packages need Node ${e.major} or newer (${e.pkg}); that CCP4 has Node ${nodeV}.`);
         }
       }
-      c.needsNote = notes.filter(Boolean).join(' ');
+      c.needsNote = warn.join(' ');
     }));
     const order = { release: 0, branch: 1, earlier: 2 };
     list.sort((a, b) => order[a.group] - order[b.group]
@@ -231,6 +251,7 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
       changed: dirty.ok ? dirty.stdout.split('\n').filter(Boolean).map((l) => l.slice(3)) : [],
       running,
       node: nodeVersion,
+      ccp4Dir: ctx.ccp4Dir || '',
       // The code is not what the programs run: a restart is missing.
       restartNeeded: !!(running && installed.version && shortNumber(installed.version) !== running.version),
       remote: await ccp4Remote(dir),
@@ -238,23 +259,27 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
     };
   }
 
-  // PATH as the install's own update.sh sets it (CCP4 and pm2), else as the
-  // setup would: so npm and node are the ones the server uses.
-  function toolEnv(ctx) {
+  // The environment for npm and update.sh: clean, with PATH as the install's
+  // own update.sh sets it (CCP4 and pm2), or with the CCP4 given.
+  function toolEnv(ctx, ccp4Dir) {
     let prefix = '';
-    try {
-      const m = /^\s*PATH="([^"]*?):?\$PATH"/m.exec(fs.readFileSync(path.join(ctx.installDir, 'update.sh'), 'utf8'));
-      prefix = m ? m[1] : '';
-    } catch {
-      prefix = '';
+    if (!ccp4Dir) {
+      try {
+        const m = /^\s*PATH="([^"]*?):?\$PATH"/m.exec(fs.readFileSync(path.join(ctx.installDir, 'update.sh'), 'utf8'));
+        prefix = m ? m[1] : '';
+      } catch {
+        prefix = '';
+      }
     }
     if (!prefix) {
       const extra = [];
-      if (ctx.ccp4Dir) extra.push(path.join(ctx.ccp4Dir, 'bin'));
+      const c = ccp4Dir || ctx.ccp4Dir;
+      if (c) extra.push(path.join(c, 'bin'));
       if (ctx.installDir) extra.push(path.join(ctx.installDir, 'node_modules', 'pm2', 'bin'));
       prefix = extra.join(path.delimiter);
     }
-    return { ...process.env, PATH: [prefix, process.env.PATH || ''].filter(Boolean).join(path.delimiter), GIT_TERMINAL_PROMPT: '0' };
+    const base = cleanEnv();
+    return { ...base, PATH: [prefix, base.PATH || ''].filter(Boolean).join(path.delimiter), GIT_TERMINAL_PROMPT: '0' };
   }
 
   // Ask CCP4's GitLab for new tags and branches. Read only.
@@ -294,8 +319,11 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
     if (target.commit === ov.installed.commit && !ov.restartNeeded) return { error: 'This version is already installed.' };
     const label = target.version || target.short;
     return jobs.startFunction(target.direction === 'older' ? 'roll-back' : 'update-cloud', `${target.direction === 'older' ? 'Go back to' : 'Install'} CCP4 Cloud ${label}`, async (say) => {
-      const env = toolEnv(ctx);
       const old = ov.installed;
+      const plan = planFor(target.number, ctx);
+      const move = !!(plan && plan.move);
+      // npm and pm2 run with the CCP4 the version will run on
+      const env = toolEnv(ctx, move ? plan.dir : '');
       say(`Installed now: ${old.version || old.short} (${old.short}). Going to: ${label} (${target.short}), ${target.name}.`);
       if (target.needsNote) say(`Note: ${target.needsNote}`);
       if (ov.changed.length) {
@@ -304,6 +332,17 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
       const updateScript = path.join(ctx.installDir, 'update.sh');
       if (!fs.existsSync(updateScript)) {
         throw new Error('update.sh is not in the install folder, so CCP4 Cloud cannot be restarted the usual way. Nothing was changed.');
+      }
+      const settings = hooks.getSettings ? await hooks.getSettings() : {};
+      const settingsSaved = !!(settings['install-dir'] && settings['ccp4-dir']);
+      if (move) {
+        say(`This version runs on CCP4 ${plan.major}: the server moves from ${ctx.ccp4Dir} to ${plan.dir}, through the CCP4 folder setting and the setup's install.`);
+        if (!plan.exists) throw new Error(`This version runs on CCP4 ${plan.major}, but ${plan.dir} is not on this server. Nothing was changed.`);
+        if (!hooks.runInstall || !settingsSaved) {
+          throw new Error('The setup settings are not saved in MFF yet, so the CCP4 folder cannot be changed. Press Import under "Places" first. Nothing was changed.');
+        }
+        const ready = hooks.checkInstall ? await hooks.checkInstall() : null;
+        if (ready) throw new Error(`${ready} Nothing was changed.`);
       }
       const pm2 = fs.existsSync(path.join(ctx.installDir, 'node_modules', 'pm2', 'bin', 'pm2')) ? path.join(ctx.installDir, 'node_modules', 'pm2', 'bin', 'pm2') : 'pm2';
       const list = await runLogged(pm2, ['jlist'], { cwd: ctx.installDir, env }, () => {});
@@ -316,7 +355,8 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
         throw new Error('pm2 shows no CCP4 Cloud programs for the user MFF runs as, so they could not be restarted. Nothing was changed.');
       }
       const node = await runLogged('node', ['--version'], { cwd: dir, env }, () => {});
-      say(`Programs used: node ${node.out.trim() || '(not found)'}; PATH starts with ${String(env.PATH).split(path.delimiter)[0]}`);
+      const npmv = await runLogged('npm', ['--version'], { cwd: dir, env }, () => {});
+      say(`Programs used for the packages: node ${node.out.trim() || '(not found)'}, npm ${npmv.out.trim() || '(not found)'}; PATH starts with ${String(env.PATH).split(path.delimiter)[0]}`);
 
       // Keep what the code is at now reachable from a branch, so nothing is lost.
       const held = await git(dir, ['for-each-ref', '--contains', old.commit, 'refs/heads', 'refs/remotes', 'refs/tags']);
@@ -326,6 +366,13 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
         say(`The version installed now was on no branch: kept as the branch ${keep}.`);
       }
       const prevBase = (await git(dir, ['rev-parse', '-q', '--verify', `refs/heads/${BASE_BRANCH}`])).stdout.trim();
+      const savedBefore = {};
+      const restoreSettings = async () => {
+        for (const [k, v] of Object.entries(savedBefore)) {
+          if (v === undefined) await hooks.clearSetting(k);
+          else await hooks.setSetting(k, v);
+        }
+      };
       const restore = async () => {
         let r;
         if (old.branch && old.branch !== BRANCH) {
@@ -354,6 +401,7 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
       if (diff.stdout.trim()) {
         say('The package files differ: installing the packages (npm install)');
         const n = await runLogged('npm', ['--prefix', dir, 'install', '--no-audit', '--no-fund'], { cwd: dir, env }, say);
+        say(`npm ended with code ${n.code}.`);
         if (n.code !== 0) {
           await restore();
           throw new Error(`The packages of the new version could not be installed (npm ended with code ${n.code}; see the output above), so the old version was put back and nothing was restarted.`);
@@ -362,8 +410,32 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
         say('The package files are the same: no npm install needed.');
       }
 
+      // The saved setup settings follow, so that a later Apply keeps this version
+      // (and this CCP4) instead of putting master and the old CCP4 back.
+      if (settingsSaved && hooks.setSetting) {
+        for (const [k, v] of [['git-branch', BRANCH], ...(move ? [['ccp4-dir', plan.dir]] : [])]) {
+          if (settings[k] !== v) {
+            savedBefore[k] = settings[k];
+            await hooks.setSetting(k, v);
+            say(`Saved in MFF: ${k} = ${v}`);
+          }
+        }
+      }
+      if (move) {
+        say(`Writing the configuration for CCP4 ${plan.major} (the setup's install: start.d and update.sh)`);
+        const r = await hooks.runInstall(say);
+        say(`The setup's install ended with code ${r.code}.`);
+        if (r.code !== 0) {
+          await restoreSettings();
+          await restore();
+          say('Writing the old configuration again.');
+          await hooks.runInstall(say);
+          throw new Error(`The setup's install failed (code ${r.code}; see the output above), so the old version and the old CCP4 folder setting were put back.`);
+        }
+      }
+
       say('Running update.sh of the install (git pull, which finds nothing new, then pm2 restart all)');
-      const up = await runLogged('bash', [updateScript], { cwd: ctx.installDir, env }, say);
+      const up = await runLogged('bash', [updateScript], { cwd: ctx.installDir, env: { ...cleanEnv(), GIT_TERMINAL_PROMPT: '0' } }, say);
       const now = (await git(dir, ['rev-parse', 'HEAD'])).stdout.trim();
       if (now !== target.commit) {
         throw new Error(`update.sh left the code at ${now.slice(0, 9)}, not at the chosen version (${target.short}). Press the version again, or choose another one.`);
@@ -376,14 +448,16 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
       const want = shortNumber(target.version);
       const until = Date.now() + waitMs;
       let seen = null;
+      const good = (x) => x && (!want || x.version === want) && (!move || majorOf(x.ccp4) === plan.major);
       for (;;) {
         seen = ctx.feUrl ? parseWhoareyou(await whoareyou(`${ctx.feUrl}/whoareyou`)) : null;
-        if (seen && (!want || seen.version === want)) break;
+        if (good(seen)) break;
         if (Date.now() > until) break;
         await new Promise((r) => setTimeout(r, pollMs));
       }
       if (!seen) throw new Error('The front end does not answer after the restart. Look at the output above; you can choose another version to go back.');
       if (want && seen.version !== want) throw new Error(`The front end answers with version ${seen.version}, not ${want}. Press this version again, or choose another one.`);
+      if (move && majorOf(seen.ccp4) !== plan.major) throw new Error(`The front end answers with CCP4 ${seen.ccp4}, not CCP4 ${plan.major}. Press this version again, or choose another one.`);
       say(`The front end answers: CCP4 Cloud ${seen.version}, CCP4 ${seen.ccp4}, ${seen.state}.`);
     });
   }

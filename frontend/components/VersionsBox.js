@@ -103,6 +103,7 @@ export default function VersionsBox({ coreApi, canWrite, disabled, refreshKey, f
                     <td className="mff-mono">{c.version || c.short}</td>
                     <td>
                       {c.name}
+                      {c.moveNote && <div className="mff-meta">{c.moveNote}</div>}
                       {c.needsNote && <div className="mff-danger-text">{c.needsNote}</div>}
                     </td>
                     <td>{dates.formatDate(c.date)}</td>

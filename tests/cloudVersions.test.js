@@ -62,27 +62,55 @@ fi
   if (!opts.noUpdateScript) {
     fs.writeFileSync(path.join(install, 'update.sh'), `#!/usr/bin/env bash
 
-PATH="${path.join(root, 'ccp4', 'bin')}:${path.join(install, 'node_modules', 'pm2', 'bin')}:$PATH"
+PATH="${path.join(root, 'ccp4-9', 'bin')}:${path.join(install, 'node_modules', 'pm2', 'bin')}:$PATH"
 GIT_DIR="${code}"
 
 git -C "$GIT_DIR" pull
 pm2 restart all
 `, { mode: 0o755 });
   }
-  const ccp4 = path.join(root, 'ccp4');
-  fs.mkdirSync(path.join(ccp4, 'bin'), { recursive: true });
-  fs.writeFileSync(path.join(ccp4, 'bin', 'node'), '#!/bin/sh\necho v16.20.2\n', { mode: 0o755 });
-  fs.writeFileSync(path.join(ccp4, 'bin', 'npm'), `#!/bin/sh\n${opts.npmFails ? 'echo "npm ERR!"; exit 1' : `echo npm >> "${marks}/npm"`}\n`, { mode: 0o755 });
+  const fakeCcp4 = (major, node) => {
+    const d = path.join(root, `ccp4-${major}`);
+    fs.mkdirSync(path.join(d, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(d, 'bin', 'ccp4.setup-sh'), '# fake');
+    fs.writeFileSync(path.join(d, 'bin', 'node'), `#!/bin/sh\necho v${node}\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(d, 'bin', 'npm'), `#!/bin/sh\n[ "$3" = install ] || { echo 9.9.9; exit 0; }\n${opts.npmFails ? 'echo "npm ERR!"; exit 1' : `echo npm${major} >> "${marks}/npm"`}\n`, { mode: 0o755 });
+    return d;
+  };
+  const ccp4 = fakeCcp4(9, '16.20.2');
+  if (opts.withCcp410) fakeCcp4(10, '22.22.2');
+  fs.writeFileSync(path.join(marks, 'ccp4'), '9');
+  // what the setup's install does to the server: moves it to the CCP4 folder in the settings
+  const state = { ccp4Dir: ccp4, settings: { 'install-dir': install, 'ccp4-dir': ccp4, 'git-branch': 'master' }, installs: 0 };
+  const hooks = {
+    getSettings: async () => ({ ...state.settings }),
+    setSetting: async (k, v) => { state.settings[k] = v; },
+    clearSetting: async (k) => { delete state.settings[k]; },
+    checkInstall: async () => null,
+    runInstall: async (say) => {
+      state.installs += 1;
+      if (opts.installFails) { say('install: error'); return { code: 2, out: '' }; }
+      state.ccp4Dir = state.settings['ccp4-dir'];
+      const major = path.basename(state.ccp4Dir).replace('ccp4-', '');
+      fs.writeFileSync(path.join(marks, 'ccp4'), major);
+      const u = fs.readFileSync(path.join(install, 'update.sh'), 'utf8').replace(/ccp4-\d+/g, `ccp4-${major}`);
+      fs.writeFileSync(path.join(install, 'update.sh'), u, { mode: 0o755 });
+      say(`install: written for CCP4 ${major}`);
+      return { code: 0, out: '' };
+    }
+  };
 
   const jobs = createJobs({ logsDir: path.join(root, 'logs'), log: quiet });
   const versions = createCloudVersions({
     jobs,
-    getContext: async () => ({ installDir: install, ccp4Dir: ccp4, feUrl: 'http://fe.test' }),
+    getContext: async () => ({ installDir: install, ccp4Dir: state.ccp4Dir, feUrl: 'http://fe.test' }),
     whoareyou: async () => {
       const v = fs.readFileSync(path.join(marks, 'running'), 'utf8').trim();
-      return `CCP4 Cloud FE ${v} [01.01.2026] CCP4-9.0.017 active`;
+      return `CCP4 Cloud FE ${v} [01.01.2026] CCP4-${fs.readFileSync(path.join(marks, 'ccp4'), 'utf8').trim()}.0.017 active`;
     },
     gitlabRe: /gitlab$/,
+    needs: {},
+    hooks,
     waitMs: 3000,
     pollMs: 50,
     log: quiet,
@@ -96,7 +124,7 @@ pm2 restart all
     }
     throw new Error('the job did not end');
   };
-  return { root, gl, code, install, marks, versions, jobs, finish, ccp4, headVersion: () => git(code, 'show', 'HEAD:js-common/common.commands.js') };
+  return { root, gl, code, install, marks, versions, jobs, finish, ccp4, state, headVersion: () => git(code, 'show', 'HEAD:js-common/common.commands.js') };
 }
 
 const head = (f) => git(f.code, 'rev-parse', 'HEAD');
@@ -134,7 +162,7 @@ test('update, then roll back: packages and restart only as needed, nothing that 
   assert.notStrictEqual(head(f), first);
   assert.strictEqual(git(f.code, 'branch', '--show-current'), 'mff-installed');
   assert.strictEqual(git(f.code, 'rev-parse', 'master'), first, 'the old branch is not moved');
-  assert.strictEqual(fs.readFileSync(path.join(f.marks, 'npm'), 'utf8').trim(), 'npm');
+  assert.strictEqual(fs.readFileSync(path.join(f.marks, 'npm'), 'utf8').trim(), 'npm9');
   assert.strictEqual(fs.readFileSync(path.join(f.marks, 'pm2'), 'utf8').trim(), 'restarted');
   for (const keep of [path.join(f.code, '.idea', 'keep'), path.join(f.code, '.pm2'), path.join(f.code, 'node_modules'), path.join(f.install, 'server.nc.job_manager.js.arnaud')]) {
     assert.ok(fs.existsSync(keep), `${keep} must stay`);
@@ -241,13 +269,70 @@ test('Look for new versions reads from CCP4 only and brings in a new tag', async
   assert.ok(ids(await f.versions.overview()).includes('tag:jscofe_v1.8.018'));
 });
 
-test('a version that needs a newer CCP4 than the server runs says so before it is installed', async () => {
-  const f = fixture({ versionOptions: { needs: { '1.8.017': 10 } } });
+test('a version that runs on another CCP4 says so before it is installed', async () => {
+  const f = fixture({ withCcp410: true, versionOptions: { needs: { '1.8.017': 10 } } });
   const ov = await f.versions.overview();
-  assert.match(ov.candidates.find((c) => c.id === 'tag:jscofe_v1.8.017.1').needsNote, /needs CCP4 10; the server runs CCP4 9/);
-  assert.strictEqual(ov.candidates.find((c) => c.id === 'tag:jscofe_v1.8.015').needsNote, '');
+  const c = ov.candidates.find((x) => x.id === 'tag:jscofe_v1.8.017.1');
+  assert.match(c.moveNote, /move from CCP4 9 to CCP4 10/);
+  assert.strictEqual(c.needsNote, '');
+  assert.strictEqual(ov.candidates.find((x) => x.id === 'tag:jscofe_v1.8.015').moveNote, '');
+});
+
+test('a CCP4 that is not on this server stops the update before anything changes', async () => {
+  const f = fixture({ versionOptions: { needs: { '1.8.017': 10 } } });
+  const before = head(f);
+  const ov = await f.versions.overview();
+  assert.match(ov.candidates.find((x) => x.id === 'tag:jscofe_v1.8.017.1').needsNote, /ccp4-10 is not on this server/);
   assert.ok((await f.versions.switchTo('tag:jscofe_v1.8.017.1')).ok);
-  assert.match((await f.finish()).log, /Note: This version needs CCP4 10/);
+  const done = await f.finish();
+  assert.strictEqual(done.job.state, 'failed');
+  assert.match(done.log, /ccp4-10 is not on this server\. Nothing was changed/);
+  assert.strictEqual(head(f), before);
+  assert.strictEqual(f.state.installs, 0);
+});
+
+test('updating to 1.8.017 moves the server to CCP4 10, npm runs with its node, and a roll back puts CCP4 9 back', async () => {
+  const f = fixture({ withCcp410: true, versionOptions: { needs: { '1.8.017': 10 } } });
+  const first = head(f);
+  assert.ok((await f.versions.switchTo('tag:jscofe_v1.8.017.1')).ok);
+  let done = await f.finish();
+  assert.strictEqual(done.job.state, 'ok', done.log);
+  assert.match(done.log, /the server moves from .*ccp4-9 to .*ccp4-10/);
+  assert.match(done.log, /node v22\.22\.2/);
+  assert.match(done.log, /Saved in MFF: ccp4-dir = .*ccp4-10/);
+  assert.match(done.log, /install: written for CCP4 10/);
+  assert.match(done.log, /The front end answers: CCP4 Cloud 1\.8\.017, CCP4 10\.0\.017/);
+  assert.strictEqual(fs.readFileSync(path.join(f.marks, 'npm'), 'utf8').trim(), 'npm10', 'npm ran from CCP4 10');
+  assert.match(fs.readFileSync(path.join(f.install, 'update.sh'), 'utf8'), /ccp4-10\/bin/);
+  assert.match(f.state.settings['ccp4-dir'], /ccp4-10$/);
+  assert.strictEqual(f.state.settings['git-branch'], 'mff-installed');
+  // back
+  assert.ok((await f.versions.switchTo('tag:jscofe_v1.8.015')).ok);
+  done = await f.finish();
+  assert.strictEqual(done.job.state, 'ok', done.log);
+  assert.match(done.log, /the server moves from .*ccp4-10 to .*ccp4-9/);
+  assert.match(done.log, /The front end answers: CCP4 Cloud 1\.8\.015, CCP4 9\.0\.017/);
+  assert.match(f.state.settings['ccp4-dir'], /ccp4-9$/);
+  assert.strictEqual(head(f), first);
+});
+
+test('a setup install that fails puts the old version, branch and CCP4 setting back', async () => {
+  const f = fixture({ withCcp410: true, installFails: true, versionOptions: { needs: { '1.8.017': 10 } } });
+  const first = head(f);
+  assert.ok((await f.versions.switchTo('tag:jscofe_v1.8.017.1')).ok);
+  const done = await f.finish();
+  assert.strictEqual(done.job.state, 'failed');
+  assert.match(done.log, /setup's install failed/);
+  assert.strictEqual(head(f), first);
+  assert.match(f.state.settings['ccp4-dir'], /ccp4-9$/);
+  assert.strictEqual(f.state.settings['git-branch'], 'master');
+  assert.ok(!fs.existsSync(path.join(f.marks, 'pm2')), 'nothing was restarted');
+});
+
+test('the program environment of MFF (npm start) does not reach npm or update.sh', async () => {
+  const { cleanEnv } = require('../backend/lib/runLogged');
+  const env = cleanEnv({ PATH: '/a/node_modules/.bin:/usr/bin', npm_config_engine_strict: 'true', npm_lifecycle_event: 'start', NODE_ENV: 'production', NODE: '/x/node', HOME: '/h' });
+  assert.deepStrictEqual(env, { PATH: '/usr/bin', HOME: '/h' });
 });
 
 test('the code folder not being there is said plainly', async () => {
@@ -330,6 +415,6 @@ test('packages that need a newer Node than the server runs are said so before in
   const ov = await f.versions.overview();
   assert.strictEqual(ov.node, '16.20.2');
   const c = ov.candidates.find((x) => x.id === 'tag:jscofe_v1.8.019');
-  assert.match(c.needsNote, /need Node 20 or newer \(nodemailer\); the server runs Node 16\.20\.2/);
+  assert.match(c.needsNote, /need Node 20 or newer \(nodemailer\); that CCP4 has Node 16\.20\.2/);
   assert.strictEqual(ov.candidates.find((x) => x.id === 'tag:jscofe_v1.8.017.1').needsNote, '', 'no lock file: nothing to say');
 });

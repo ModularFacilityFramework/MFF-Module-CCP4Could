@@ -9,6 +9,7 @@ const { writeGenerated } = require('./setupFiles');
 const { importFiles } = require('./importer');
 const liveFrontEnd = require('./liveFrontEnd');
 const { createCloudVersions } = require('./cloudVersions');
+const { cleanEnv, runLogged } = require('./runLogged');
 const { parseCfg } = require('./setupFiles');
 
 function createSetupService({ store, config, places, repo, jobs, onSettingsChanged = () => {}, detect = liveFrontEnd.detect, getFe = null, versionOptions = {}, log = console }) {
@@ -17,7 +18,8 @@ function createSetupService({ store, config, places, repo, jobs, onSettingsChang
     const extra = [];
     if (settings['ccp4-dir']) extra.push(path.join(settings['ccp4-dir'], 'bin'));
     if (settings['install-dir']) extra.push(path.join(settings['install-dir'], 'node_modules', 'pm2', 'bin'));
-    return { ...process.env, PATH: [...extra, process.env.PATH || ''].join(path.delimiter) };
+    const base = cleanEnv();
+    return { ...base, PATH: [...extra, base.PATH || ''].join(path.delimiter) };
   }
 
   async function overview() {
@@ -64,7 +66,22 @@ function createSetupService({ store, config, places, repo, jobs, onSettingsChang
     return { installDir, ccp4Dir, feUrl };
   }
 
-  const versions = createCloudVersions({ jobs, getContext: versionContext, log, ...versionOptions });
+  // What a version switch needs from the setup: the saved settings (the CCP4
+  // folder, the git branch) and the setup's own `install`.
+  const versionHooks = {
+    getSettings: () => store.getSettings(),
+    setSetting: (k, v) => store.setSetting(k, v),
+    clearSetting: (k) => store.deleteSetting(k),
+    checkInstall: async () => (repo.cloned() ? null : 'The setup scripts are not here yet: press "Update scripts" first.'),
+    runInstall: async (say) => {
+      const settings = await store.getSettings();
+      const mounts = await store.listMounts();
+      const { cfgPath } = writeGenerated(places.get().generatedDir, settings, mounts, readExtra(settings));
+      return runLogged('bash', [repo.script, '--use-config', cfgPath, '-y', 'install'],
+        { cwd: places.get().generatedDir, env: envFor(settings) }, say);
+    }
+  };
+  const versions = createCloudVersions({ jobs, getContext: versionContext, hooks: versionHooks, log, ...versionOptions });
 
   async function setSetting(key, value) {
     if (!/^[a-z][a-z0-9-]*$/.test(key) || key.length > 100) return { error: 'Not a setting name.' };
@@ -121,6 +138,15 @@ function createSetupService({ store, config, places, repo, jobs, onSettingsChang
     });
   }
 
+  // The front end's extra config the import kept (JSON), or null.
+  function readExtra(settings) {
+    try {
+      return settings['meta.fe-extra'] ? JSON.parse(settings['meta.fe-extra']) : null;
+    } catch {
+      return null;
+    }
+  }
+
   // Write the files from the saved settings, then the setup's own `install`
   // (which writes CCP4 Cloud's config and starts what is not running) and
   // `restart` (which makes the running programs read it).
@@ -129,13 +155,7 @@ function createSetupService({ store, config, places, repo, jobs, onSettingsChang
     const settings = await store.getSettings();
     if (!settings['install-dir'] || !settings['ccp4-dir']) return { error: 'Set the install folder and the CCP4 folder first.' };
     const mounts = await store.listMounts();
-    let extra = null;
-    try {
-      extra = settings['meta.fe-extra'] ? JSON.parse(settings['meta.fe-extra']) : null;
-    } catch {
-      extra = null;
-    }
-    const { cfgPath } = writeGenerated(places.get().generatedDir, settings, mounts, extra);
+    const { cfgPath } = writeGenerated(places.get().generatedDir, settings, mounts, readExtra(settings));
     const env = envFor(settings);
     const base = ['--use-config', cfgPath, '-y'];
     return jobs.start('apply', [

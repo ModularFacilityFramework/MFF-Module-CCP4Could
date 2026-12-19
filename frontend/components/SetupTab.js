@@ -188,6 +188,7 @@ export default function SetupTab({ coreApi, canWrite }) {
   const [notice, setNotice] = useState('');
   const [log, setLog] = useState({ text: '', cut: false });
   const offset = useRef(0);
+  const logBox = useRef(null);
   const [settingDraft, setSettingDraft] = usePageState(`${manifest.id}.setup.settingDialog`, null);
   const [mountDraft, setMountDraft] = usePageState(`${manifest.id}.setup.mountDialog`, null);
   const [placeDraft, setPlaceDraft] = usePageState(`${manifest.id}.setup.placeDialog`, null);
@@ -205,6 +206,14 @@ export default function SetupTab({ coreApi, canWrite }) {
     offset.current = 0;
     setLog({ text: '', cut: false });
   }, [jobId]);
+  // A run that starts here is shown at once, at the top of the page.
+  const lastSeen = useRef(null);
+  useEffect(() => {
+    if (running && jobId && lastSeen.current !== jobId && logBox.current && logBox.current.scrollIntoView) {
+      logBox.current.scrollIntoView({ block: 'start' });
+    }
+    if (jobId) lastSeen.current = jobId;
+  }, [running, jobId]);
   useEffect(() => {
     if (!jobId) return undefined;
     let stop = false;
@@ -278,6 +287,19 @@ export default function SetupTab({ coreApi, canWrite }) {
       {data.empty && (
         <div className="mff-note">No settings are saved yet. Press Import in &quot;Places&quot; to copy today&apos;s settings from the old files.</div>
       )}
+
+      <div className="mff-box" ref={logBox}>
+        <div className="mff-box-head"><h4 className="mff-box-title">{tip('lastrun', 'Last run')}</h4></div>
+        <div className="mff-toolbar">
+          {job && (
+            <span className={`mff-chip mff-chip-${STATE_CHIP[job.state] || 'muted'}`}>
+              {STATE_TEXT[job.state] || job.state}
+            </span>
+          )}
+          {job && <span className="mff-meta">{job.name} · {dates.formatDateTime(job.startedAt)}</span>}
+        </div>
+        <LogViewer text={log.text} cut={log.cut} empty="Nothing has been run yet." label="Output of the last run" />
+      </div>
 
       <div className="mff-box">
         <div className="mff-box-head"><h4 className="mff-box-title">{tip('places', 'Places')}</h4></div>
@@ -407,14 +429,7 @@ export default function SetupTab({ coreApi, canWrite }) {
         <div className="mff-box-head"><h4 className="mff-box-title">{tip('apply', 'Apply')}</h4></div>
         <div className="mff-toolbar">
           <button type="button" className="mff-btn mff-btn-primary" disabled={!canWrite || !!busy || running} onClick={() => post('/apply')}>Apply</button>
-          {job && (
-            <span className={`mff-chip mff-chip-${STATE_CHIP[job.state] || 'muted'}`}>
-              {STATE_TEXT[job.state] || job.state}
-            </span>
-          )}
-          {job && <span className="mff-meta">{job.name} · {dates.formatDateTime(job.startedAt)}</span>}
         </div>
-        <LogViewer text={log.text} cut={log.cut} empty="Nothing has been run yet." label="Output of the last run" />
       </div>
 
       {settingDraft && openSetting && (
