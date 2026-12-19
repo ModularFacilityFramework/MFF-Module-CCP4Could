@@ -124,8 +124,6 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
       } else if (remote && (ref === `refs/remotes/${remote}/master` || ref === `refs/remotes/${remote}/develop`)) {
         const b = ref.split('/').pop();
         out.push({ id: `branch:${remote}/${b}`, group: 'branch', name: b === 'master' ? 'CCP4 master (latest)' : 'CCP4 develop (latest, not a release)', ref, commit, date, moving: true });
-      } else if (ref === 'refs/remotes/github/master') {
-        out.push({ id: 'branch:github/master', group: 'fork', name: 'Your fork on GitHub, master (as last fetched)', ref, commit, date, moving: true });
       }
     }
     // Where this server has been before (its own record in git).
@@ -176,7 +174,7 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
       c.direction = direction(c, installed);
       c.needsNote = needsText(c.number, running && running.ccp4, table);
     }
-    const order = { release: 0, branch: 1, fork: 2, earlier: 3 };
+    const order = { release: 0, branch: 1, earlier: 2 };
     list.sort((a, b) => order[a.group] - order[b.group]
       || (a.group === 'release' ? compareNumbers(b.tagNumber, a.tagNumber) : Date.parse(b.date) - Date.parse(a.date)));
     return {

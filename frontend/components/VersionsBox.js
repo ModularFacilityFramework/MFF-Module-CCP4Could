@@ -6,7 +6,7 @@ import manifest from '../../module.manifest.json';
 import { errorText } from './errors';
 
 const BASE = `/${manifest.id}/setup`;
-const GROUPS = { release: 'CCP4 release', branch: 'CCP4 latest', fork: 'Your fork', earlier: 'Earlier on this server' };
+const GROUPS = { release: 'CCP4 release', branch: 'CCP4 latest', earlier: 'Earlier on this server' };
 const STATUS = { installed: 'Installed', newer: 'Newer', older: 'Older' };
 const COLUMNS = {
   version: (c) => c.version,

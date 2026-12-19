@@ -248,3 +248,14 @@ test('whoareyou and version numbers are read as the front end writes them', () =
   assert.strictEqual(compareNumbers(numbers('1.8.017 [27.11.2026]'), numbers('1.8.015 [04.08.2026]')), 1);
   assert.strictEqual(compareNumbers(numbers('jscofe_v1.8.017.4'), numbers('1.8.017')), 1);
 });
+
+test('the fork on GitHub is never offered', async () => {
+  const f = fixture();
+  const fork = path.join(f.root, 'fork');
+  git(f.root, 'clone', '-q', f.gl, fork);
+  git(f.code, 'remote', 'add', 'github', fork);
+  git(f.code, 'fetch', '-q', 'github');
+  assert.ok(git(f.code, 'branch', '-r').includes('github/master'));
+  const ov = await f.versions.overview();
+  assert.ok(ov.candidates.every((c) => !/github|fork/i.test(c.id + c.name + c.group)), JSON.stringify(ids(ov)));
+});
