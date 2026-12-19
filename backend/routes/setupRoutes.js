@@ -34,7 +34,10 @@ module.exports = function buildSetupRouter(coreApi, service) {
   router.post('/setup/scripts/check', ...guard, handle('Failed to ask GitLab', () => service.checkScripts()));
   router.post('/setup/scripts/update', ...guard, handle('Failed to update the scripts', () => service.updateScripts()));
   router.post('/setup/apply', ...guard, handle('Failed to apply', () => service.apply()));
-  router.post('/setup/update-ccp4cloud', ...guard, handle('Failed to update CCP4 Cloud', () => service.updateCcp4cloud()));
+  router.get('/setup/versions', ...guard, handle('Failed to read the versions', () => service.versions()));
+  router.post('/setup/versions/look', ...guard, handle('Failed to look for versions', () => service.lookForVersions()));
+  router.post('/setup/versions/switch', ...guard, handle('Failed to change the version',
+    (req) => service.switchVersion(String((req.body || {}).id || ''))));
   router.get('/setup/job', ...guard, handle('Failed to read the log', (req) => service.jobLog(req.query.offset)));
 
   return router;

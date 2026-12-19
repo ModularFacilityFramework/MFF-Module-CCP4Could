@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import manifest from '../../module.manifest.json';
 import helpComponents from './help';
 import { errorText } from './errors';
+import VersionsBox from './VersionsBox';
 
 const BASE = `/${manifest.id}/setup`;
 const STATE_CHIP = { running: 'warn', ok: 'ok', failed: 'danger', interrupted: 'danger' };
@@ -257,7 +258,6 @@ export default function SetupTab({ coreApi, canWrite }) {
   if (!data) return <div className="mff-error">{error}</div>;
 
   const scripts = data.scripts;
-  const cc = data.ccp4cloud;
   const job = data.job;
   const openSetting = settings.find((s) => settingDraft && s.key === settingDraft.key);
   const openPlace = data.places.find((p) => placeDraft && p.key === placeDraft.key);
@@ -335,20 +335,8 @@ export default function SetupTab({ coreApi, canWrite }) {
         </div>
       </div>
 
-      <div className="mff-box">
-        <div className="mff-box-head"><h4 className="mff-box-title">{tip('ccp4cloud', 'CCP4 Cloud')}</h4></div>
-        <dl className="mff-facts">
-          <dt>Front end</dt>
-          <dd>{data.frontEnd.found
-            ? <>Running; its settings are read from <span className="mff-mono">{data.frontEnd.config}</span></>
-            : data.frontEnd.why}</dd>
-          <dt>Version</dt>
-          <dd>{cc.found ? <>{cc.short} · {dates.formatDateTime(cc.date)} · {cc.subject}</> : 'Not found in the install folder'}</dd>
-        </dl>
-        <div className="mff-toolbar">
-          <button type="button" className="mff-btn" disabled={!canWrite || !!busy || running || !cc.found} onClick={() => post('/update-ccp4cloud')}>Update CCP4 Cloud</button>
-        </div>
-      </div>
+      <VersionsBox coreApi={coreApi} canWrite={canWrite} disabled={!!busy || running} refreshKey={`${jobId}:${job ? job.state : ''}`}
+        frontEnd={data.frontEnd} onChanged={load} tip={tip} />
 
       <div className="mff-box">
         <div className="mff-box-head"><h4 className="mff-box-title">{tip('settings', 'Settings')}</h4></div>

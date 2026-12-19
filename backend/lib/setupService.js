@@ -4,13 +4,14 @@
 // every action starts when an administrator presses its button.
 const fs = require('fs');
 const path = require('path');
-const { run } = require('./run');
 const { describe, sortKeys, checkValue, GENERATED, GROUPS, ALWAYS_SHOWN } = require('./settingsDef');
 const { writeGenerated } = require('./setupFiles');
 const { importFiles } = require('./importer');
 const liveFrontEnd = require('./liveFrontEnd');
+const { createCloudVersions } = require('./cloudVersions');
+const { parseCfg } = require('./setupFiles');
 
-function createSetupService({ store, config, places, repo, jobs, onSettingsChanged = () => {}, detect = liveFrontEnd.detect, log = console }) {
+function createSetupService({ store, config, places, repo, jobs, onSettingsChanged = () => {}, detect = liveFrontEnd.detect, getFe = null, versionOptions = {}, log = console }) {
   // PATH as the setup itself sets it (CCP4 and pm2), plus what the backend has.
   function envFor(settings) {
     const extra = [];
@@ -36,20 +37,34 @@ function createSetupService({ store, config, places, repo, jobs, onSettingsChang
       places: places.list(),
       imported: !!settings['meta.imported'],
       scripts: await repo.status(),
-      ccp4cloud: await ccp4cloudInfo({ ...settings, 'install-dir': settings['install-dir'] || found['install-dir'] }),
       job: jobs.last()
     };
   }
 
-  // The commit CCP4 Cloud (jsCoFE) itself runs.
-  async function ccp4cloudInfo(settings) {
-    const dir = settings['install-dir'] && path.join(settings['install-dir'], 'jscofe');
-    if (!dir || !fs.existsSync(path.join(dir, '.git'))) return { found: false };
-    const r = await run('git', ['-C', dir, 'log', '-1', '--format=%H%n%h%n%cI%n%s']);
-    if (!r.ok) return { found: false };
-    const [commit, short, date, subject] = r.stdout.trim().split('\n');
-    return { found: true, commit, short, date, subject };
+  // Where CCP4 Cloud is, as saved here or as the running front end says; the
+  // CCP4 folder from the setup's own file in the install folder when not saved.
+  async function versionContext() {
+    const settings = await store.getSettings();
+    const found = liveFrontEnd.suggestions(detect());
+    const installDir = settings['install-dir'] || found['install-dir'] || '';
+    let ccp4Dir = settings['ccp4-dir'] || '';
+    if (!ccp4Dir && installDir) {
+      try {
+        ccp4Dir = parseCfg(fs.readFileSync(path.join(installDir, '.ccp4cloud-setup.cfg'), 'utf8'))['ccp4-dir'] || '';
+      } catch {
+        ccp4Dir = '';
+      }
+    }
+    let feUrl = '';
+    try {
+      feUrl = getFe ? (await getFe()).feUrl : '';
+    } catch {
+      feUrl = '';
+    }
+    return { installDir, ccp4Dir, feUrl };
   }
+
+  const versions = createCloudVersions({ jobs, getContext: versionContext, log, ...versionOptions });
 
   async function setSetting(key, value) {
     if (!/^[a-z][a-z0-9-]*$/.test(key) || key.length > 100) return { error: 'Not a setting name.' };
@@ -129,16 +144,6 @@ function createSetupService({ store, config, places, repo, jobs, onSettingsChang
     ]);
   }
 
-  // The setup's own update script, made at install: git pull, then pm2 restart.
-  async function updateCcp4cloud() {
-    const settings = await store.getSettings();
-    const script = settings['install-dir'] && path.join(settings['install-dir'], 'update.sh');
-    if (!script || !fs.existsSync(script)) return { error: 'update.sh is not in the install folder: press Apply first.' };
-    return jobs.start('update-ccp4cloud', [
-      { title: 'Update CCP4 Cloud (update.sh)', file: 'bash', args: [script], cwd: settings['install-dir'], env: envFor(settings) }
-    ]);
-  }
-
   const setPlace = (key, value) => places.set(key, value);
 
   async function importOld() {
@@ -152,7 +157,8 @@ function createSetupService({ store, config, places, repo, jobs, onSettingsChang
     return { job, ...jobs.read(job, offset) };
   }
 
-  return { overview, setPlace, importOld, setSetting, addMount, updateMount, deleteMount, checkScripts, updateScripts, apply, updateCcp4cloud, jobLog };
+  return { overview, setPlace, importOld, setSetting, addMount, updateMount, deleteMount, checkScripts, updateScripts, apply, jobLog,
+    versions: () => versions.overview(), lookForVersions: () => versions.fetchVersions(), switchVersion: (id) => versions.switchTo(id) };
 }
 
 module.exports = { createSetupService };

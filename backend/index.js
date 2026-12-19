@@ -30,7 +30,7 @@ module.exports = function register(coreApi) {
   const jobs = createJobs({ logsDir: () => places.get().logsDir });
   const frontEnd = createTarget(store);
   frontEnd.refresh();
-  const service = createSetupService({ store, config, places, repo, jobs, onSettingsChanged: frontEnd.refresh });
+  const service = createSetupService({ store, config, places, repo, jobs, onSettingsChanged: frontEnd.refresh, getFe: () => readFrontEnd(store) });
 
   const accounts = createAccounts({
     secrets: coreApi.secrets,
