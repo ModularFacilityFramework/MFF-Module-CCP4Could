@@ -59,6 +59,16 @@ if [ "$1" = restart ]; then
 fi
 `, { mode: 0o755 });
   fs.writeFileSync(path.join(marks, 'running'), '1.8.015');
+  if (!opts.noUpdateScript) {
+    fs.writeFileSync(path.join(install, 'update.sh'), `#!/usr/bin/env bash
+
+PATH="${path.join(root, 'ccp4', 'bin')}:${path.join(install, 'node_modules', 'pm2', 'bin')}:$PATH"
+GIT_DIR="${code}"
+
+git -C "$GIT_DIR" pull
+pm2 restart all
+`, { mode: 0o755 });
+  }
   const ccp4 = path.join(root, 'ccp4');
   fs.mkdirSync(path.join(ccp4, 'bin'), { recursive: true });
   fs.writeFileSync(path.join(ccp4, 'bin', 'npm'), `#!/bin/sh\n${opts.npmFails ? 'echo "npm ERR!"; exit 1' : `echo npm >> "${marks}/npm"`}\n`, { mode: 0o755 });
@@ -119,7 +129,10 @@ test('update, then roll back: packages and restart only as needed, nothing that 
   assert.strictEqual(done.job.state, 'ok', done.log);
   assert.match(done.log, /The package files differ/);
   assert.match(done.log, /The front end answers: CCP4 Cloud 1\.8\.017/);
+  assert.match(done.log, /Already up to date/, 'update.sh ran and its pull found nothing to bring back');
   assert.notStrictEqual(head(f), first);
+  assert.strictEqual(git(f.code, 'branch', '--show-current'), 'mff-installed');
+  assert.strictEqual(git(f.code, 'rev-parse', 'master'), first, 'the old branch is not moved');
   assert.strictEqual(fs.readFileSync(path.join(f.marks, 'npm'), 'utf8').trim(), 'npm');
   assert.strictEqual(fs.readFileSync(path.join(f.marks, 'pm2'), 'utf8').trim(), 'restarted');
   for (const keep of [path.join(f.code, '.idea', 'keep'), path.join(f.code, '.pm2'), path.join(f.code, 'node_modules'), path.join(f.install, 'server.nc.job_manager.js.arnaud')]) {
@@ -127,7 +140,7 @@ test('update, then roll back: packages and restart only as needed, nothing that 
   }
   let ov = await f.versions.overview();
   assert.strictEqual(ov.installed.version, '1.8.017 [27.11.2026]');
-  assert.strictEqual(ov.installed.branch, '', 'detached: no branch was moved');
+  assert.strictEqual(ov.installed.branch, 'mff-installed');
   assert.strictEqual(ov.candidates.find((c) => c.id === 'tag:jscofe_v1.8.015').direction, 'older');
   // back to the one before
   const b = await f.versions.switchTo('tag:jscofe_v1.8.015');
@@ -135,6 +148,7 @@ test('update, then roll back: packages and restart only as needed, nothing that 
   done = await f.finish();
   assert.strictEqual(done.job.state, 'ok', done.log);
   assert.strictEqual(head(f), first);
+  assert.match(done.log, /Already up to date/);
   ov = await f.versions.overview();
   assert.strictEqual(ov.installed.version, '1.8.015 [04.08.2026]');
   assert.ok(fs.existsSync(path.join(f.code, '.idea', 'keep')));
@@ -163,7 +177,9 @@ test('a failed npm install puts the old version back and restarts nothing', asyn
   const done = await f.finish();
   assert.strictEqual(done.job.state, 'failed');
   assert.match(done.log, /old version was put back/);
+  assert.match(done.log, /npm ERR!/, 'npm\'s own words are in the log');
   assert.strictEqual(head(f), first);
+  assert.strictEqual(git(f.code, 'branch', '--show-current'), 'master');
   assert.ok(!fs.existsSync(path.join(f.marks, 'pm2')));
 });
 
@@ -188,12 +204,12 @@ test('no pm2 programs for this user: said plainly, nothing changed', async () =>
   assert.strictEqual(head(f), first);
 });
 
-test('pm2 cannot restart: the log says which version the files are at', async () => {
+test('update.sh failing: the log says which version the files are at', async () => {
   const f = fixture({ pm2Fails: true });
   assert.ok((await f.versions.switchTo('tag:jscofe_v1.8.017.1')).ok);
   const done = await f.finish();
   assert.strictEqual(done.job.state, 'failed');
-  assert.match(done.log, /pm2 could not restart the programs/);
+  assert.match(done.log, /update\.sh ended with code/);
 });
 
 test('a front end that keeps the old version is reported, not called a success', async () => {
@@ -258,4 +274,42 @@ test('the fork on GitHub is never offered', async () => {
   assert.ok(git(f.code, 'branch', '-r').includes('github/master'));
   const ov = await f.versions.overview();
   assert.ok(ov.candidates.every((c) => !/github|fork/i.test(c.id + c.name + c.group)), JSON.stringify(ids(ov)));
+});
+
+test('without update.sh in the install folder nothing is changed', async () => {
+  const f = fixture({ noUpdateScript: true });
+  const first = head(f);
+  assert.ok((await f.versions.switchTo('tag:jscofe_v1.8.017.1')).ok);
+  const done = await f.finish();
+  assert.strictEqual(done.job.state, 'failed');
+  assert.match(done.log, /update\.sh is not in the install folder/);
+  assert.strictEqual(head(f), first);
+});
+
+test('a master that moves on at CCP4 does not come back over the chosen version', async () => {
+  const f = fixture();
+  assert.ok((await f.versions.switchTo('tag:jscofe_v1.8.017.1')).ok);
+  assert.strictEqual((await f.finish()).job.state, 'ok');
+  // CCP4's master gets a new commit, and the server fetches it
+  git(f.gl, 'checkout', '-q', 'master');
+  fs.writeFileSync(path.join(f.gl, 'README'), 'new');
+  git(f.gl, 'add', '.');
+  git(f.gl, 'commit', '-qm', 'later');
+  git(f.code, 'fetch', '-q', 'gitlab-test');
+  const chosen = head(f);
+  // the install's own script, run again by someone
+  execFileSync('bash', [path.join(f.install, 'update.sh')], { env: { ...ENV }, encoding: 'utf8' });
+  assert.strictEqual(head(f), chosen);
+});
+
+test('a tag that differs from CCP4\'s is kept and is not reported as GitLab being unreachable', async () => {
+  const f = fixture();
+  // CCP4 moves a tag this server already has, and publishes a new one
+  git(f.gl, 'tag', '-f', '-a', 'jscofe_v1.8.015', '-m', 'moved', 'jscofe_v1.8.017.1');
+  git(f.gl, 'tag', '-a', 'jscofe_v1.8.018', '-m', 'new', 'jscofe_v1.8.017.1');
+  assert.ok(f.versions.fetchVersions().ok);
+  const done = await f.finish();
+  assert.strictEqual(done.job.state, 'ok', done.log);
+  assert.match(done.log, /1 tag differs from CCP4's/);
+  assert.ok(ids(await f.versions.overview()).includes('tag:jscofe_v1.8.018'));
 });

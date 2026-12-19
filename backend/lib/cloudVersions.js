@@ -3,10 +3,13 @@
 // server to one of them, forward or back. The code is the git checkout
 // <install>/jscofe. A switch only ever
 //   - fetches from CCP4's GitLab (never pushes, never touches the `github` remote),
-//   - checks out one commit with `git checkout --detach` (no force, no clean:
-//     files git does not track, such as .idea, .pm2, and the node_modules, stay),
+//   - puts the chosen commit on the local branch `mff-installed` (git checkout -B,
+//     no force: files git does not track, such as .idea, .pm2 and node_modules,
+//     stay) whose upstream is the local branch `mff-target`, which is at the same
+//     commit, so the install's own update.sh (`git pull`, then `pm2 restart all`)
+//     finds nothing to pull and leaves the chosen version in place,
 //   - runs `npm install` only when the package files differ,
-//   - restarts the CCP4 Cloud programs with pm2,
+//   - runs the install's update.sh,
 //   - and asks the front end (whoareyou) which version it now runs.
 const fs = require('fs');
 const path = require('path');
@@ -20,6 +23,8 @@ const GITLAB_RE = /gitlab\.com[:/]CCP4\/jsCoFE(\.git)?\/?$/i;
 const VERSION_FILE = 'js-common/common.commands.js';
 const VERSION_RE = /^\s*const\s+jsCoFE_version\s*=\s*["']([^"']+)["']/m;
 const WHO_RE = /FE\s+(\d+\.\d+\.\d+)(?:\s*\[([^\]]*)\])?\s+CCP4-(\S+)\s+(\S+)/;
+const BRANCH = 'mff-installed';
+const BASE_BRANCH = 'mff-target';
 const TAG_RE = /^jscofe_v(\d+(?:\.\d+){2,3})$/;
 
 // "1.8.017 [27.11.2026]" or "jscofe_v1.8.017.4" -> [1, 8, 17(, 4)]
@@ -190,12 +195,23 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
     };
   }
 
-  // PATH as the setup sets it: CCP4 and pm2.
+  // PATH as the install's own update.sh sets it (CCP4 and pm2), else as the
+  // setup would: so npm and node are the ones the server uses.
   function toolEnv(ctx) {
-    const extra = [];
-    if (ctx.ccp4Dir) extra.push(path.join(ctx.ccp4Dir, 'bin'));
-    if (ctx.installDir) extra.push(path.join(ctx.installDir, 'node_modules', 'pm2', 'bin'));
-    return { ...process.env, PATH: [...extra, process.env.PATH || ''].join(path.delimiter), GIT_TERMINAL_PROMPT: '0' };
+    let prefix = '';
+    try {
+      const m = /^\s*PATH="([^"]*?):?\$PATH"/m.exec(fs.readFileSync(path.join(ctx.installDir, 'update.sh'), 'utf8'));
+      prefix = m ? m[1] : '';
+    } catch {
+      prefix = '';
+    }
+    if (!prefix) {
+      const extra = [];
+      if (ctx.ccp4Dir) extra.push(path.join(ctx.ccp4Dir, 'bin'));
+      if (ctx.installDir) extra.push(path.join(ctx.installDir, 'node_modules', 'pm2', 'bin'));
+      prefix = extra.join(path.delimiter);
+    }
+    return { ...process.env, PATH: [prefix, process.env.PATH || ''].filter(Boolean).join(path.delimiter), GIT_TERMINAL_PROMPT: '0' };
   }
 
   // Ask CCP4's GitLab for new tags and branches. Read only.
@@ -213,7 +229,14 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
       say(`Reading from ${remote} (CCP4's GitLab)`);
       const f = await git(dir, ['fetch', '--tags', remote], { timeout: 300000 });
       say((f.stdout + f.stderr).trim() || 'Nothing new.');
-      if (!f.ok) throw new Error('CCP4\'s GitLab could not be reached.');
+      if (!f.ok) {
+        // A tag this server has under another commit is kept as it is and
+        // reported by git as "rejected"; that is not a failure to reach GitLab.
+        const reached = !/(fatal:|unable to access|Could not resolve|Connection (refused|timed out)|Could not read from remote)/i.test(f.stderr);
+        const kept = (f.stderr.match(/\[rejected\]/g) || []).length;
+        if (!reached || !kept) throw new Error('CCP4\'s GitLab could not be reached.');
+        say(`${kept} ${kept === 1 ? 'tag differs' : 'tags differ'} from CCP4's and ${kept === 1 ? 'was' : 'were'} kept as on this server. New versions were taken in.`);
+      }
       say('Done. The list of versions is up to date.');
     });
   }
@@ -235,6 +258,10 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
       if (ov.changed.length) {
         throw new Error(`CCP4 Cloud's code has changes made by hand in ${ov.changed.slice(0, 5).join(', ')}. Nothing was changed; put those files back first.`);
       }
+      const updateScript = path.join(ctx.installDir, 'update.sh');
+      if (!fs.existsSync(updateScript)) {
+        throw new Error('update.sh is not in the install folder, so CCP4 Cloud cannot be restarted the usual way. Nothing was changed.');
+      }
       const pm2 = fs.existsSync(path.join(ctx.installDir, 'node_modules', 'pm2', 'bin', 'pm2')) ? path.join(ctx.installDir, 'node_modules', 'pm2', 'bin', 'pm2') : 'pm2';
       const list = await runLogged(pm2, ['jlist'], { cwd: ctx.installDir, env }, () => {});
       const procs = (() => {
@@ -245,32 +272,63 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
       if (!procs || !procs.length) {
         throw new Error('pm2 shows no CCP4 Cloud programs for the user MFF runs as, so they could not be restarted. Nothing was changed.');
       }
-      say('Checking out the new version (files that git does not track are left alone)');
-      const co = await git(dir, ['checkout', '--detach', target.commit]);
-      say((co.stdout + co.stderr).trim());
-      if (!co.ok) {
-        throw new Error('The new version could not be checked out, so nothing was changed. ' + (/untracked working tree files/.test(co.stderr) ? 'A file of the new version has the same name as a file kept here.' : (co.stderr.split('\n')[0] || co.error)));
+      const node = await runLogged('node', ['--version'], { cwd: dir, env }, () => {});
+      say(`Programs used: node ${node.out.trim() || '(not found)'}; PATH starts with ${String(env.PATH).split(path.delimiter)[0]}`);
+
+      // Keep what the code is at now reachable from a branch, so nothing is lost.
+      const held = await git(dir, ['for-each-ref', '--contains', old.commit, 'refs/heads', 'refs/remotes', 'refs/tags']);
+      if (!held.stdout.trim()) {
+        const keep = `mff-before-${old.short}`;
+        await git(dir, ['branch', keep, old.commit]);
+        say(`The version installed now was on no branch: kept as the branch ${keep}.`);
       }
-      const back = async () => {
-        const r = await git(dir, ['checkout', '--detach', old.commit]);
+      const prevBase = (await git(dir, ['rev-parse', '-q', '--verify', `refs/heads/${BASE_BRANCH}`])).stdout.trim();
+      const restore = async () => {
+        let r;
+        if (old.branch && old.branch !== BRANCH) {
+          r = await git(dir, ['checkout', old.branch]);
+        } else {
+          r = await git(dir, ['checkout', '-B', BRANCH, old.commit]);
+        }
+        if (prevBase) await git(dir, ['update-ref', `refs/heads/${BASE_BRANCH}`, prevBase]);
+        else if (old.branch !== BRANCH) await git(dir, ['update-ref', '-d', `refs/heads/${BASE_BRANCH}`]);
         say(r.ok ? `Put back ${old.version || old.short} (${old.short}).` : `Could not put back ${old.short}: ${r.stderr.trim()}`);
       };
+
+      say(`Putting the chosen version on the branch ${BRANCH} (files that git does not track are left alone)`);
+      await git(dir, ['update-ref', `refs/heads/${BASE_BRANCH}`, target.commit]);
+      const co = await git(dir, ['checkout', '-B', BRANCH, target.commit]);
+      say((co.stdout + co.stderr).trim());
+      if (!co.ok) {
+        if (prevBase) await git(dir, ['update-ref', `refs/heads/${BASE_BRANCH}`, prevBase]);
+        else await git(dir, ['update-ref', '-d', `refs/heads/${BASE_BRANCH}`]);
+        throw new Error('The new version could not be checked out, so nothing was changed. ' + (/untracked working tree files/.test(co.stderr) ? 'A file of the new version has the same name as a file kept here.' : (co.stderr.split('\n')[0] || co.error)));
+      }
+      // update.sh pulls what the branch follows: that is the same commit, so it keeps this version.
+      await git(dir, ['branch', `--set-upstream-to=${BASE_BRANCH}`, BRANCH]);
+
       const diff = await git(dir, ['diff', '--name-only', old.commit, target.commit, '--', 'package.json', 'package-lock.json']);
       if (diff.stdout.trim()) {
         say('The package files differ: installing the packages (npm install)');
-        const n = await runLogged('npm', ['--prefix', dir, 'install', '--silent'], { cwd: dir, env }, say);
+        const n = await runLogged('npm', ['--prefix', dir, 'install', '--no-audit', '--no-fund'], { cwd: dir, env }, say);
         if (n.code !== 0) {
-          await back();
-          throw new Error('The packages of the new version could not be installed, so the old version was put back and nothing was restarted.');
+          await restore();
+          throw new Error(`The packages of the new version could not be installed (npm ended with code ${n.code}; see the output above), so the old version was put back and nothing was restarted.`);
         }
       } else {
         say('The package files are the same: no npm install needed.');
       }
-      say('Restarting the CCP4 Cloud programs (pm2 restart all)');
-      const rs = await runLogged(pm2, ['restart', 'all'], { cwd: ctx.installDir, env }, say);
-      if (rs.code !== 0) {
-        throw new Error(`The new files are in place (${label}) but pm2 could not restart the programs, so they still run the old code. Press this version again, or choose ${old.version || old.short} to go back.`);
+
+      say('Running update.sh of the install (git pull, which finds nothing new, then pm2 restart all)');
+      const up = await runLogged('bash', [updateScript], { cwd: ctx.installDir, env }, say);
+      const now = (await git(dir, ['rev-parse', 'HEAD'])).stdout.trim();
+      if (now !== target.commit) {
+        throw new Error(`update.sh left the code at ${now.slice(0, 9)}, not at the chosen version (${target.short}). Press the version again, or choose another one.`);
       }
+      if (up.code !== 0) {
+        throw new Error(`The new files are in place (${label}) but update.sh ended with code ${up.code}, so the programs may still run the old code. Press this version again, or choose ${old.version || old.short} to go back.`);
+      }
+
       say('Waiting for the front end to answer (whoareyou)');
       const want = shortNumber(target.version);
       const until = Date.now() + waitMs;
