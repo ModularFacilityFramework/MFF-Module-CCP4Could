@@ -33,7 +33,9 @@ async function setup() {
   const open = createOpenPaths({ getFe: async () => ({ feUrl: `http://127.0.0.1:${fe.address().port}`, projectsDir, usersDir }), log: quiet, ttlMs: 0 });
   // The "core" in front: asks the hook first, answers 401 when it does not.
   const core = http.createServer(async (req, res) => {
-    const done = await open.handle({ req, res, method: req.method, path: req.url });
+    // as core does: no leading slash, repeated slashes made one, no query
+    const given = req.url.split('?')[0].replace(/^\/+/, '').replace(/\/{2,}/g, '/');
+    const done = await open.handle({ req, res, method: req.method, path: given });
     if (!done) {
       res.writeHead(401);
       res.end('sign in');

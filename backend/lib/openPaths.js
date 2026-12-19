@@ -99,10 +99,15 @@ function createOpenPaths({ getFe, log = console, ttlMs = 2000, now = Date.now })
   }
 
   // The `open` hook: true when the request was answered here.
-  async function handle({ req, res, method }) {
+  // Core gives `path` (no query, one slash, no leading slash). Express may
+  // have cut the mount off req.url, so the address is built from `path`.
+  async function handle({ req, res, method, path: given }) {
     let d;
     try {
-      d = await decide(method || req.method, req.url);
+      const full = req.originalUrl || req.url || '';
+      const query = full.includes('?') ? `?${full.split('?').slice(1).join('?')}` : '';
+      const url = typeof given === 'string' ? `/${given}${query}` : req.url;
+      d = await decide(method || req.method, url);
     } catch (err) {
       log.error('[ccp4cloud] open path check:', err.message);
       return false;

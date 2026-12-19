@@ -57,7 +57,9 @@ module.exports = function register(coreApi) {
       ticketGuards: [coreApi.requirePage('run')],
       prepare: hooks.prepare,
       injectScript: hooks.injectScript,
-      open: (a) => openPaths.handle(a)
+      open: (a) => openPaths.handle(a),
+      // CCP4 10's desktop programs (core 0.1.426): the sign-in for a browser on the person's own computer.
+      launcher: true
     });
     // CCP4 Cloud's login is the MFF user name: a renamed person starts a new
     // frame session, which makes (or finds) the account with the new name.
