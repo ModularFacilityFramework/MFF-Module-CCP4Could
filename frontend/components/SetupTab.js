@@ -291,6 +291,7 @@ export default function SetupTab({ coreApi, canWrite }) {
       <div className="mff-box" ref={logBox}>
         <div className="mff-box-head"><h4 className="mff-box-title">{tip('lastrun', 'Last run')}</h4></div>
         <div className="mff-toolbar">
+          <button type="button" className="mff-btn mff-btn-primary" disabled={!canWrite || !!busy || running} onClick={() => post('/apply')}>Apply</button>
           {job && (
             <span className={`mff-chip mff-chip-${STATE_CHIP[job.state] || 'muted'}`}>
               {STATE_TEXT[job.state] || job.state}
@@ -422,13 +423,6 @@ export default function SetupTab({ coreApi, canWrite }) {
               {mountTable.rows.length === 0 && <tr><td colSpan={3} className="mff-empty">No folders.</td></tr>}
             </tbody>
           </table>
-        </div>
-      </div>
-
-      <div className="mff-box">
-        <div className="mff-box-head"><h4 className="mff-box-title">{tip('apply', 'Apply')}</h4></div>
-        <div className="mff-toolbar">
-          <button type="button" className="mff-btn mff-btn-primary" disabled={!canWrite || !!busy || running} onClick={() => post('/apply')}>Apply</button>
         </div>
       </div>
 

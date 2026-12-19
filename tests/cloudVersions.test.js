@@ -86,7 +86,7 @@ pm2 restart all
     getSettings: async () => ({ ...state.settings }),
     setSetting: async (k, v) => { state.settings[k] = v; },
     clearSetting: async (k) => { delete state.settings[k]; },
-    checkInstall: async () => null,
+    prepare: async (say) => { state.prepared = (state.prepared || 0) + 1; say('prepare: ready'); return state.prepareFails || null; },
     runInstall: async (say) => {
       state.installs += 1;
       if (opts.installFails) { say('install: error'); return { code: 2, out: '' }; }
@@ -417,4 +417,17 @@ test('packages that need a newer Node than the server runs are said so before in
   const c = ov.candidates.find((x) => x.id === 'tag:jscofe_v1.8.019');
   assert.match(c.needsNote, /need Node 20 or newer \(nodemailer\); that CCP4 has Node 16\.20\.2/);
   assert.strictEqual(ov.candidates.find((x) => x.id === 'tag:jscofe_v1.8.017.1').needsNote, '', 'no lock file: nothing to say');
+});
+
+test('the setup being not ready (settings or scripts) stops the move before anything changes', async () => {
+  const f = fixture({ withCcp410: true, versionOptions: { needs: { '1.8.017': 10 } } });
+  f.state.prepareFails = 'The settings could not be copied: The old setup file is not there.';
+  const before = head(f);
+  assert.ok((await f.versions.switchTo('tag:jscofe_v1.8.017.1')).ok);
+  const done = await f.finish();
+  assert.strictEqual(done.job.state, 'failed');
+  assert.match(done.log, /prepare: ready/);
+  assert.match(done.log, /could not be copied: The old setup file is not there\. Nothing was changed on the server/);
+  assert.strictEqual(head(f), before);
+  assert.strictEqual(f.state.installs, 0);
 });

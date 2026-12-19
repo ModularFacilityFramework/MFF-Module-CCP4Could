@@ -72,7 +72,27 @@ function createSetupService({ store, config, places, repo, jobs, onSettingsChang
     getSettings: () => store.getSettings(),
     setSetting: (k, v) => store.setSetting(k, v),
     clearSetting: (k) => store.deleteSetting(k),
-    checkInstall: async () => (repo.cloned() ? null : 'The setup scripts are not here yet: press "Update scripts" first.'),
+    // Ready for the setup's install: today's settings copied into MFF (the old
+    // files are only read) and the setup scripts present. Gives back a plain
+    // problem text, or null.
+    prepare: async (say) => {
+      let settings = await store.getSettings();
+      if (!settings['install-dir'] || !settings['ccp4-dir']) {
+        say('The setup settings are not saved in MFF yet: copying them from the old files (they are only read).');
+        const r = await importFiles({ store, places });
+        if (!r.ok) return `The settings could not be copied: ${r.error}`;
+        say(`Saved in MFF: ${r.settings} settings and ${r.folders} folders.`);
+        settings = await store.getSettings();
+        if (!settings['install-dir'] || !settings['ccp4-dir']) return 'The old setup file has no install folder or CCP4 folder.';
+        onSettingsChanged();
+      }
+      if (!repo.cloned()) {
+        say('The setup scripts are not in MFF yet: copying them from CCP4\'s GitLab.');
+        const r = await repo.update(say);
+        if (!r.ok) return r.error;
+      }
+      return null;
+    },
     runInstall: async (say) => {
       const settings = await store.getSettings();
       const mounts = await store.listMounts();
@@ -178,6 +198,7 @@ function createSetupService({ store, config, places, repo, jobs, onSettingsChang
   }
 
   return { overview, setPlace, importOld, setSetting, addMount, updateMount, deleteMount, checkScripts, updateScripts, apply, jobLog,
+    prepareForInstall: versionHooks.prepare,
     versions: () => versions.overview(), lookForVersions: () => versions.fetchVersions(), switchVersion: (id) => versions.switchTo(id) };
 }
 

@@ -333,17 +333,19 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
       if (!fs.existsSync(updateScript)) {
         throw new Error('update.sh is not in the install folder, so CCP4 Cloud cannot be restarted the usual way. Nothing was changed.');
       }
-      const settings = hooks.getSettings ? await hooks.getSettings() : {};
-      const settingsSaved = !!(settings['install-dir'] && settings['ccp4-dir']);
+      let settings = hooks.getSettings ? await hooks.getSettings() : {};
       if (move) {
         say(`This version runs on CCP4 ${plan.major}: the server moves from ${ctx.ccp4Dir} to ${plan.dir}, through the CCP4 folder setting and the setup's install.`);
         if (!plan.exists) throw new Error(`This version runs on CCP4 ${plan.major}, but ${plan.dir} is not on this server. Nothing was changed.`);
-        if (!hooks.runInstall || !settingsSaved) {
-          throw new Error('The setup settings are not saved in MFF yet, so the CCP4 folder cannot be changed. Press Import under "Places" first. Nothing was changed.');
-        }
-        const ready = hooks.checkInstall ? await hooks.checkInstall() : null;
-        if (ready) throw new Error(`${ready} Nothing was changed.`);
+        if (!hooks.runInstall || !hooks.prepare) throw new Error('The setup is not available here, so the CCP4 folder cannot be changed. Nothing was changed.');
+        // What the setup needs is made ready here, by itself: the settings copied
+        // from the old files (read only) and the setup scripts, if MFF does not have them yet.
+        const problem = await hooks.prepare(say);
+        if (problem) throw new Error(`${problem} Nothing was changed on the server.`);
+        settings = await hooks.getSettings();
       }
+      const settingsSaved = !!(settings['install-dir'] && settings['ccp4-dir']);
+      if (move && !settingsSaved) throw new Error('The install folder and the CCP4 folder are not known to MFF, so the CCP4 folder cannot be changed. Nothing was changed.');
       const pm2 = fs.existsSync(path.join(ctx.installDir, 'node_modules', 'pm2', 'bin', 'pm2')) ? path.join(ctx.installDir, 'node_modules', 'pm2', 'bin', 'pm2') : 'pm2';
       const list = await runLogged(pm2, ['jlist'], { cwd: ctx.installDir, env }, () => {});
       const procs = (() => {
