@@ -23,7 +23,8 @@ async function readFrontEnd(store, detect = live.detect) {
   const savedStorage = (s.storage || '').trim() || (s['install-dir'] ? path.join(s['install-dir'], 'storage') : '');
   const usersDir = savedStorage ? path.join(savedStorage, 'cofe-users') : (d.found ? d.usersDir : '');
   if (!usersDir) throw notSetUp('users folder', d);
-  return { feUrl: `http://${host}:${port}`, usersDir };
+  const projectsDir = savedStorage ? path.join(savedStorage, 'cofe-projects') : (d.found ? d.projectsDir : '');
+  return { feUrl: `http://${host}:${port}`, usersDir, projectsDir };
 }
 
 // The address core's proxy sends the frame to. Core asks for it on every

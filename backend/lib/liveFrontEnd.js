@@ -61,6 +61,8 @@ function detect({ procRoot = '/proc' } = {}) {
     port: Number.isInteger(port) && port > 0 && port < 65536 ? port : null,
     externalURL: typeof fe.externalURL === 'string' ? fe.externalURL : '',
     usersDir,
+    // where the front end keeps projects and its job register
+    projectsDir: typeof fe.storage === 'string' && path.isAbsolute(fe.storage) ? fe.storage : '',
     // <install>/fe/config.json: the install folder is two levels up
     installDir: path.basename(path.dirname(p.config)) === 'fe' ? path.dirname(path.dirname(p.config)) : '',
     // the setup's "storage" folder holds cofe-users, cofe-projects, ...

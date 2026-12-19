@@ -14,6 +14,7 @@ const { createAccounts } = require('./lib/ccp4Accounts');
 const { readFrontEnd, createTarget } = require('./lib/frontEnd');
 const buildSetupRouter = require('./routes/setupRoutes');
 const { createEmbedHooks } = require('./lib/embed');
+const { createOpenPaths } = require('./lib/openPaths');
 const buildDailyReport = require('./dailyReport');
 
 module.exports = function register(coreApi) {
@@ -43,6 +44,9 @@ module.exports = function register(coreApi) {
   // (core 0.1.416). On an older core the Cloud tab says what is missing.
   if (typeof coreApi.createEmbeddedApp === 'function') {
     const hooks = createEmbedHooks({ coreApi, accounts });
+    // The few addresses CCP4 10's desktop programs use with no MFF sign-in
+    // (core's `open` hook, asked before any sign-in; older cores ignore it).
+    const openPaths = createOpenPaths({ getFe: () => readFrontEnd(store) });
     const app = coreApi.createEmbeddedApp({
       router,
       // The front end on this machine, as the Setup page has it (asked on every request).
@@ -52,7 +56,8 @@ module.exports = function register(coreApi) {
       // Opening needs the "run" page with write access, not just the module.
       ticketGuards: [coreApi.requirePage('run')],
       prepare: hooks.prepare,
-      injectScript: hooks.injectScript
+      injectScript: hooks.injectScript,
+      open: (a) => openPaths.handle(a)
     });
     // CCP4 Cloud's login is the MFF user name: a renamed person starts a new
     // frame session, which makes (or finds) the account with the new name.
