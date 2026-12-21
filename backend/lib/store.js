@@ -47,6 +47,13 @@ function createStore(pool) {
        ON DUPLICATE KEY UPDATE login = VALUES(login)${passwordSet ? ', password_set_at = NOW()' : ''}`,
       [userId, login]
     )),
+    // Accounts kept in all, and how many were made between two times.
+    accountCounts: (from, to) => withConn(pool, async (c) => {
+      const rows = await c.query(
+        'SELECT COUNT(*) AS total, COALESCE(SUM(created_at >= ? AND created_at < ?), 0) AS made FROM ccp4cloud_accounts', [from, to]
+      );
+      return { total: Number(rows[0].total), made: Number(rows[0].made) };
+    }),
     touchSignin: (userId) => withConn(pool, (c) => c.query('UPDATE ccp4cloud_accounts SET last_signin_at = NOW() WHERE user_id = ?', [userId]))
   };
 }

@@ -467,4 +467,4 @@ function createCloudVersions({ jobs, getContext, whoareyou = getText, waitMs = 9
   return { overview, fetchVersions, switchTo };
 }
 
-module.exports = { createCloudVersions, parseWhoareyou, compareNumbers, numbers, shortNumber, GITLAB_URL };
+module.exports = { createCloudVersions, getText, parseWhoareyou, compareNumbers, numbers, shortNumber, GITLAB_URL };

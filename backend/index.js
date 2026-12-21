@@ -69,7 +69,13 @@ module.exports = function register(coreApi) {
     });
   }
 
-  coreApi.registerDailyReport(buildDailyReport(moduleApi), { area: 'other' });
+  if (typeof coreApi.registerDailyReport === 'function') {
+    coreApi.registerDailyReport(buildDailyReport(moduleApi, {
+      store,
+      logsDir: () => places.get().logsDir,
+      getFe: () => readFrontEnd(store)
+    }), { area: 'computing' });
+  }
   return {
     router,
     moduleId: manifest.id,
